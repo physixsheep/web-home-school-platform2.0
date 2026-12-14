@@ -1,0 +1,140 @@
+:root {
+  --app-bg: #68b0de;
+  --app-bg-soft: #e1f2fa;
+  --app-card: #e3f3fa;
+  --app-border: #a9d1e6;
+  --app-primary: #4b8cb5;
+  --app-primary-dark: #0d4a70;
+  --app-text: #0f4262;
+  --app-muted: #5f8094;
+  --el-color-primary: #4b8cb5;
+  --el-color-primary-light-3: #78a9c6;
+  --el-color-primary-light-5: #9ac0d6;
+  --el-color-primary-light-7: #bfd8e6;
+  --el-color-primary-light-8: #d2e7f1;
+  --el-color-primary-light-9: #e3f3fa;
+  --el-color-primary-dark-2: #356f95;
+  --el-bg-color-page: #68b0de;
+  --el-border-color-light: #b5d7e9;
+  --el-fill-color-light: #dceef8;
+  --el-text-color-primary: #0f4262;
+  --el-text-color-regular: #557487;
+  font-family:
+    Inter, "PingFang SC", "Microsoft YaHei", "Helvetica Neue", Arial,
+    sans-serif;
+  color: var(--app-text);
+  background: var(--app-bg);
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#app {
+  min-width: 1180px;
+  min-height: 100%;
+  margin: 0;
+}
+
+body {
+  min-height: 100vh;
+  background: var(--app-bg);
+}
+
+button,
+input,
+textarea,
+select {
+  font: inherit;
+}
+
+a {
+  color: inherit;
+  text-decoration: none;
+}
+
+.management-page {
+  display: grid;
+  gap: 18px;
+}
+
+.page-heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 18px;
+}
+
+.page-heading h2 {
+  margin: 0;
+  color: #21445d;
+  font-size: 22px;
+}
+
+.page-heading p {
+  margin: 8px 0 0;
+  color: var(--app-muted);
+  font-size: 13px;
+}
+
+.data-card {
+  overflow: hidden;
+  border: 1px solid var(--app-border);
+  border-radius: 15px;
+  background: var(--app-card);
+  box-shadow: 0 8px 24px rgba(36, 101, 139, 0.12);
+}
+
+.filter-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 20px 22px;
+  border-bottom: 1px solid #dcedf7;
+  background: #d8edf7;
+}
+
+.filter-bar .el-input {
+  width: 230px;
+}
+
+.filter-bar .el-select {
+  width: 160px;
+}
+
+.table-wrap {
+  padding: 0 22px;
+}
+
+.pagination-row {
+  display: flex;
+  justify-content: flex-end;
+  padding: 18px 22px 22px;
+}
+
+.dialog-footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+}
+
+.muted-text {
+  color: var(--app-muted);
+}
+
+.role-pill {
+  display: inline-flex;
+  align-items: center;
+  min-height: 25px;
+  padding: 0 9px;
+  border-radius: 999px;
+  color: #165a83;
+  background: #cde8f6;
+  font-size: 12px;
+  font-weight: 600;
+}
+

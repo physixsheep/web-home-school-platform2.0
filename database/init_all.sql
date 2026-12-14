@@ -1,0 +1,19 @@
+SOURCE database/00_create_database.sql;
+SOURCE database/01_foundation_schema.sql;
+SOURCE database/02_foundation_data.sql;
+SOURCE database/03_notice_schema.sql;
+SOURCE database/04_notice_data.sql;
+SOURCE database/05_assignment_schema.sql;
+SOURCE database/06_assignment_data.sql;
+SOURCE database/07_score_schema.sql;
+SOURCE database/08_score_data.sql;
+SOURCE database/09_leave_schema.sql;
+SOURCE database/10_leave_data.sql;
+SOURCE database/11_growth_schema.sql;
+SOURCE database/12_growth_data.sql;
+SOURCE database/13_interaction_schema.sql;
+SOURCE database/14_interaction_data.sql;
+SOURCE database/15_operation_log_schema.sql;
+SOURCE database/16_statistics_demo_data.sql;
+SOURCE database/17_class_name_numeric.sql;
+
