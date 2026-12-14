@@ -5,10 +5,13 @@ import com.homeschool.platform.common.constant.RoleCodes;
 import com.homeschool.platform.common.exception.BusinessException;
 import com.homeschool.platform.module.assignment.service.AssignmentAccessService;
 import com.homeschool.platform.module.assignment.service.AssignmentOptionService;
+import com.homeschool.platform.module.assignment.vo.TeachingOptionVO;
+import com.homeschool.platform.module.organization.entity.Grade;
 import com.homeschool.platform.module.organization.entity.SchoolClass;
 import com.homeschool.platform.module.organization.entity.Student;
 import com.homeschool.platform.module.organization.entity.StudentClass;
 import com.homeschool.platform.module.organization.entity.Subject;
+import com.homeschool.platform.module.organization.mapper.GradeMapper;
 import com.homeschool.platform.module.organization.mapper.SchoolClassMapper;
 import com.homeschool.platform.module.organization.mapper.StudentClassMapper;
 import com.homeschool.platform.module.organization.mapper.StudentMapper;
@@ -32,8 +35,11 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 
 import java.math.BigDecimal;
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 @Service
@@ -44,6 +50,7 @@ public class ScoreService {
     private final ScoreQueryMapper queryMapper;
     private final SubjectMapper subjectMapper;
     private final SchoolClassMapper schoolClassMapper;
+    private final GradeMapper gradeMapper;
     private final StudentClassMapper studentClassMapper;
     private final StudentMapper studentMapper;
     private final SysUserMapper userMapper;
@@ -56,6 +63,7 @@ public class ScoreService {
             ScoreQueryMapper queryMapper,
             SubjectMapper subjectMapper,
             SchoolClassMapper schoolClassMapper,
+            GradeMapper gradeMapper,
             StudentClassMapper studentClassMapper,
             StudentMapper studentMapper,
             SysUserMapper userMapper,
@@ -66,6 +74,7 @@ public class ScoreService {
         this.queryMapper = queryMapper;
         this.subjectMapper = subjectMapper;
         this.schoolClassMapper = schoolClassMapper;
+        this.gradeMapper = gradeMapper;
         this.studentClassMapper = studentClassMapper;
         this.studentMapper = studentMapper;
         this.userMapper = userMapper;
@@ -76,9 +85,16 @@ public class ScoreService {
     public ScoreWorkspaceOptionsVO workspaceOptions(UserPrincipal principal) {
         boolean admin = principal.getRoles().contains(RoleCodes.ADMIN);
         var assignmentOptions = optionService.options(principal);
+        List<TeachingOptionVO> teachings = admin
+                ? adminTeachingOptions()
+                : assignmentOptions.teachings();
+        if (admin) {
+            return new ScoreWorkspaceOptionsVO(
+                    queryMapper.selectPublishedExamOptions(), teachings);
+        }
         Set<Long> classIds = new HashSet<>();
         Set<Long> gradeIds = new HashSet<>();
-        assignmentOptions.teachings().forEach(item -> classIds.add(item.classId()));
+        teachings.forEach(item -> classIds.add(item.classId()));
         for (Long classId : classIds) {
             SchoolClass schoolClass = schoolClassMapper.selectById(classId);
             if (schoolClass != null) {
@@ -86,11 +102,56 @@ public class ScoreService {
             }
         }
         List<ExamOptionVO> exams = queryMapper.selectPublishedExamOptions().stream()
-                .filter(exam -> admin
-                        || (exam.classId() != null && classIds.contains(exam.classId()))
+                .filter(exam -> (exam.classId() != null && classIds.contains(exam.classId()))
                         || (exam.classId() == null && gradeIds.contains(exam.gradeId())))
                 .toList();
-        return new ScoreWorkspaceOptionsVO(exams, assignmentOptions.teachings());
+        return new ScoreWorkspaceOptionsVO(exams, teachings);
+    }
+
+    private List<TeachingOptionVO> adminTeachingOptions() {
+        List<Grade> grades = gradeMapper.selectList(
+                Wrappers.<Grade>lambdaQuery()
+                        .eq(Grade::getStatus, "ENABLED")
+                        .orderByAsc(Grade::getSortOrder)
+                        .orderByAsc(Grade::getId));
+        List<Subject> subjects = subjectMapper.selectList(
+                Wrappers.<Subject>lambdaQuery()
+                        .eq(Subject::getStatus, "ENABLED")
+                        .orderByAsc(Subject::getSortOrder)
+                        .orderByAsc(Subject::getId));
+        if (grades.isEmpty() || subjects.isEmpty()) {
+            return List.of();
+        }
+        Map<Long, List<SchoolClass>> classesByGrade = new HashMap<>();
+        schoolClassMapper.selectList(
+                        Wrappers.<SchoolClass>lambdaQuery()
+                                .eq(SchoolClass::getStatus, "ENABLED")
+                                .orderByAsc(SchoolClass::getGradeId)
+                                .orderByAsc(SchoolClass::getClassName)
+                                .orderByAsc(SchoolClass::getId))
+                .forEach(schoolClass -> classesByGrade
+                        .computeIfAbsent(schoolClass.getGradeId(), key -> new ArrayList<>())
+                        .add(schoolClass));
+        List<TeachingOptionVO> result = new ArrayList<>();
+        for (Grade grade : grades) {
+            List<SchoolClass> classes = classesByGrade.get(grade.getId());
+            if (classes == null) {
+                continue;
+            }
+            for (SchoolClass schoolClass : classes) {
+                for (Subject subject : subjects) {
+                    result.add(new TeachingOptionVO(
+                            schoolClass.getId(),
+                            schoolClass.getClassName(),
+                            grade.getId(),
+                            grade.getGradeName(),
+                            subject.getId(),
+                            subject.getSubjectName(),
+                            subject.getDefaultFullScore()));
+                }
+            }
+        }
+        return result;
     }
 
     public List<ScoreEntryRowVO> entryRows(

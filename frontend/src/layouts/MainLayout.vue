@@ -45,6 +45,7 @@ const adminMenu = [
   { path: '/admin/notices', label: '通知管理' },
   { path: '/admin/exams', label: '考试管理' },
   { path: '/admin/subjects', label: '学科管理' },
+  { path: '/admin/scores', label: '成绩查询' },
   { path: '/admin/leaves', label: '请假记录' },
   { path: '/admin/growth-records', label: '成长档案' },
   { path: '/admin/messages', label: '留言审计' },
@@ -108,7 +109,7 @@ const menuItems = computed(() => {
 
 async function logout() {
   try {
-    await ElMessageBox.confirm('退出后当前账号已签发的 Token 将失效，是否继续？', '退出登录', {
+    await ElMessageBox.confirm('确定要退出登录吗？退出后需要重新登录。', '退出登录', {
       confirmButtonText: '退出',
       cancelButtonText: '取消',
       type: 'warning',

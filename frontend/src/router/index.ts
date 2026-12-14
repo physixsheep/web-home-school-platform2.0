@@ -131,6 +131,15 @@ const router = createRouter({
           },
         },
         {
+          path: 'admin/scores',
+          component: () => import('../views/admin/AdminScoreQueryView.vue'),
+          meta: {
+            requiresAuth: true,
+            roles: ['ADMIN'],
+            homeTitle: '成绩查询',
+          },
+        },
+        {
           path: 'admin/leaves',
           component: () => import('../views/leave/LeaveManagementView.vue'),
           meta: {
