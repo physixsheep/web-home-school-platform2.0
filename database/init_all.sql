@@ -16,4 +16,5 @@ SOURCE database/14_interaction_data.sql;
 SOURCE database/15_operation_log_schema.sql;
 SOURCE database/16_statistics_demo_data.sql;
 SOURCE database/17_class_name_numeric.sql;
+SOURCE database/19_demo_midterm_scores.sql;
 
