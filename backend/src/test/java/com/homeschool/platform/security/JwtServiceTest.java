@@ -14,6 +14,7 @@ class JwtServiceTest {
         JwtProperties properties = new JwtProperties(
                 "home-school-platform-test",
                 60,
+                7,
                 "ZGV2LW9ubHktY2hhbmdlLW1lLWluLXByb2R1Y3Rpb24tY29kZXgtc2VjcmV0LTIwMjY=");
         JwtService jwtService = new JwtService(properties);
         UserPrincipal principal = new UserPrincipal(

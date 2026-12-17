@@ -28,8 +28,8 @@ import java.util.Map;
 
 @Tag(name = "管理员-考试与学科")
 @RestController
-@RequestMapping("/api/admin")
-@PreAuthorize("hasRole('ADMIN')")
+@RequestMapping("/api/v1/admin")
+@PreAuthorize("hasAuthority('academic:manage')")
 public class AcademicAdminController {
 
     private final AcademicAdminService academicService;

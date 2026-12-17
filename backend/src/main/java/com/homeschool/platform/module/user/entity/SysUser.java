@@ -1,6 +1,7 @@
 package com.homeschool.platform.module.user.entity;
 
 import com.baomidou.mybatisplus.annotation.IdType;
+import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableLogic;
 import com.baomidou.mybatisplus.annotation.TableName;
@@ -20,6 +21,10 @@ public class SysUser {
     private Long avatarFileId;
     private String status;
     private Integer tokenVersion;
+    @TableField("must_change_pwd")
+    private Integer mustChangePassword;
+    private Integer failedLoginCount;
+    private LocalDateTime lockedUntil;
     private LocalDateTime lastLoginAt;
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;
@@ -97,6 +102,30 @@ public class SysUser {
 
     public void setTokenVersion(Integer tokenVersion) {
         this.tokenVersion = tokenVersion;
+    }
+
+    public Integer getMustChangePassword() {
+        return mustChangePassword;
+    }
+
+    public void setMustChangePassword(Integer mustChangePassword) {
+        this.mustChangePassword = mustChangePassword;
+    }
+
+    public Integer getFailedLoginCount() {
+        return failedLoginCount;
+    }
+
+    public void setFailedLoginCount(Integer failedLoginCount) {
+        this.failedLoginCount = failedLoginCount;
+    }
+
+    public LocalDateTime getLockedUntil() {
+        return lockedUntil;
+    }
+
+    public void setLockedUntil(LocalDateTime lockedUntil) {
+        this.lockedUntil = lockedUntil;
     }
 
     public LocalDateTime getLastLoginAt() {

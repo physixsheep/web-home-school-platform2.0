@@ -30,8 +30,7 @@ import java.util.Map;
 
 @Tag(name = "管理员-用户管理")
 @RestController
-@RequestMapping("/api/admin")
-@PreAuthorize("hasRole('ADMIN')")
+@RequestMapping("/api/v1/admin")
 public class UserAdminController {
 
     private final UserAdminService userAdminService;
@@ -42,18 +41,21 @@ public class UserAdminController {
 
     @Operation(summary = "分页查询用户")
     @GetMapping("/users")
+    @PreAuthorize("hasAuthority('user:manage')")
     public ApiResponse<PageResponse<UserAdminVO>> page(UserQuery query) {
         return ApiResponse.success(userAdminService.page(query));
     }
 
     @Operation(summary = "查询角色选项")
     @GetMapping("/roles")
+    @PreAuthorize("hasAuthority('role:read')")
     public ApiResponse<List<RoleOptionVO>> roles() {
         return ApiResponse.success(userAdminService.roles());
     }
 
     @Operation(summary = "创建用户和对应人员档案")
     @PostMapping("/users")
+    @PreAuthorize("hasAuthority('user:manage')")
     public ApiResponse<Map<String, Long>> create(
             @Valid @RequestBody CreateUserRequest request,
             @AuthenticationPrincipal UserPrincipal principal) {
@@ -64,6 +66,7 @@ public class UserAdminController {
 
     @Operation(summary = "更新用户基础资料")
     @PutMapping("/users/{userId}")
+    @PreAuthorize("hasAuthority('user:manage')")
     public ApiResponse<Void> update(
             @PathVariable Long userId,
             @Valid @RequestBody UpdateUserRequest request) {
@@ -73,6 +76,7 @@ public class UserAdminController {
 
     @Operation(summary = "启用或禁用用户")
     @PatchMapping("/users/{userId}/status")
+    @PreAuthorize("hasAuthority('user:manage')")
     public ApiResponse<Void> updateStatus(
             @PathVariable Long userId,
             @Valid @RequestBody UserStatusRequest request,
@@ -83,6 +87,7 @@ public class UserAdminController {
 
     @Operation(summary = "重置用户密码并撤销旧 Token")
     @PostMapping("/users/{userId}/reset-password")
+    @PreAuthorize("hasAuthority('user:manage')")
     public ApiResponse<Void> resetPassword(
             @PathVariable Long userId,
             @Valid @RequestBody ResetPasswordRequest request) {

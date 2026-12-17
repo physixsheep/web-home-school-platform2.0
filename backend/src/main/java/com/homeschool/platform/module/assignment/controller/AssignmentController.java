@@ -30,7 +30,7 @@ import java.util.Map;
 
 @Tag(name = "作业")
 @RestController
-@RequestMapping("/api/assignments")
+@RequestMapping("/api/v1/assignments")
 public class AssignmentController {
 
     private final AssignmentService assignmentService;
@@ -49,7 +49,7 @@ public class AssignmentController {
 
     @Operation(summary = "分页查询教师本人发布的作业")
     @GetMapping("/manage")
-    @PreAuthorize("hasRole('TEACHER')")
+    @PreAuthorize("hasAuthority('assignment:manage')")
     public ApiResponse<PageResponse<AssignmentVO>> manage(
             AssignmentQuery query,
             @AuthenticationPrincipal UserPrincipal principal) {
@@ -58,7 +58,7 @@ public class AssignmentController {
 
     @Operation(summary = "查询教师任教学科或家长孩子选项")
     @GetMapping("/options")
-    @PreAuthorize("hasAnyRole('TEACHER', 'PARENT')")
+    @PreAuthorize("hasAuthority('assignment:read')")
     public ApiResponse<AssignmentOptionsVO> options(
             @AuthenticationPrincipal UserPrincipal principal) {
         return ApiResponse.success(assignmentService.options(principal));
@@ -76,7 +76,7 @@ public class AssignmentController {
 
     @Operation(summary = "创建作业草稿")
     @PostMapping
-    @PreAuthorize("hasRole('TEACHER')")
+    @PreAuthorize("hasAuthority('assignment:manage')")
     public ApiResponse<Map<String, Long>> create(
             @Valid @RequestBody AssignmentSaveRequest request,
             @AuthenticationPrincipal UserPrincipal principal) {
@@ -87,7 +87,7 @@ public class AssignmentController {
 
     @Operation(summary = "更新作业")
     @PutMapping("/{assignmentId}")
-    @PreAuthorize("hasRole('TEACHER')")
+    @PreAuthorize("hasAuthority('assignment:manage')")
     public ApiResponse<Void> update(
             @PathVariable Long assignmentId,
             @Valid @RequestBody AssignmentSaveRequest request,
@@ -98,7 +98,7 @@ public class AssignmentController {
 
     @Operation(summary = "发布作业")
     @PostMapping("/{assignmentId}/publish")
-    @PreAuthorize("hasRole('TEACHER')")
+    @PreAuthorize("hasAuthority('assignment:manage')")
     public ApiResponse<Void> publish(
             @PathVariable Long assignmentId,
             @AuthenticationPrincipal UserPrincipal principal) {
@@ -108,7 +108,7 @@ public class AssignmentController {
 
     @Operation(summary = "关闭作业")
     @PostMapping("/{assignmentId}/close")
-    @PreAuthorize("hasRole('TEACHER')")
+    @PreAuthorize("hasAuthority('assignment:manage')")
     public ApiResponse<Void> close(
             @PathVariable Long assignmentId,
             @AuthenticationPrincipal UserPrincipal principal) {
@@ -118,7 +118,7 @@ public class AssignmentController {
 
     @Operation(summary = "删除作业草稿")
     @DeleteMapping("/{assignmentId}")
-    @PreAuthorize("hasRole('TEACHER')")
+    @PreAuthorize("hasAuthority('assignment:manage')")
     public ApiResponse<Void> deleteDraft(
             @PathVariable Long assignmentId,
             @AuthenticationPrincipal UserPrincipal principal) {
@@ -128,7 +128,7 @@ public class AssignmentController {
 
     @Operation(summary = "分页查询作业提交清单")
     @GetMapping("/{assignmentId}/submissions")
-    @PreAuthorize("hasRole('TEACHER')")
+    @PreAuthorize("hasAuthority('assignment:grade')")
     public ApiResponse<PageResponse<SubmissionRowVO>> submissions(
             @PathVariable Long assignmentId,
             SubmissionQuery query,
@@ -139,7 +139,7 @@ public class AssignmentController {
 
     @Operation(summary = "学生提交或重交作业")
     @PostMapping("/{assignmentId}/submission")
-    @PreAuthorize("hasRole('STUDENT')")
+    @PreAuthorize("hasAuthority('assignment:submit')")
     public ApiResponse<Map<String, Long>> submit(
             @PathVariable Long assignmentId,
             @Valid @RequestBody AssignmentSubmissionRequest request,

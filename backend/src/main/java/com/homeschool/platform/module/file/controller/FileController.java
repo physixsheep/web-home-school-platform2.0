@@ -25,7 +25,7 @@ import java.nio.charset.StandardCharsets;
 
 @Tag(name = "附件")
 @RestController
-@RequestMapping("/api/files")
+@RequestMapping("/api/v1/files")
 public class FileController {
 
     private final FileAttachmentService attachmentService;
@@ -36,7 +36,7 @@ public class FileController {
 
     @Operation(summary = "上传临时附件")
     @PostMapping
-    @PreAuthorize("hasAnyRole('ADMIN', 'TEACHER', 'STUDENT')")
+    @PreAuthorize("hasAuthority('file:upload')")
     public ApiResponse<FileAttachmentVO> upload(
             @RequestParam("file") MultipartFile file,
             @AuthenticationPrincipal UserPrincipal principal) {
@@ -45,7 +45,7 @@ public class FileController {
 
     @Operation(summary = "删除本人未绑定临时附件")
     @DeleteMapping("/{attachmentId}")
-    @PreAuthorize("hasAnyRole('ADMIN', 'TEACHER', 'STUDENT')")
+    @PreAuthorize("hasAuthority('file:delete')")
     public ApiResponse<Void> deleteTemp(
             @PathVariable Long attachmentId,
             @AuthenticationPrincipal UserPrincipal principal) {
@@ -55,6 +55,7 @@ public class FileController {
 
     @Operation(summary = "鉴权下载附件")
     @GetMapping("/{attachmentId}/download")
+    @PreAuthorize("hasAuthority('file:download')")
     public ResponseEntity<org.springframework.core.io.Resource> download(
             @PathVariable Long attachmentId,
             @AuthenticationPrincipal UserPrincipal principal) {

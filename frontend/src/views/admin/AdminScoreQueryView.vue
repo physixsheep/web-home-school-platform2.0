@@ -1,9 +1,19 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
+import {
+  ElMessage,
+  ElMessageBox,
+  type UploadRequestOptions,
+} from 'element-plus'
 
 import { scoreApi } from '../../api/score'
 import type { TeachingOption } from '../../types/assignment'
-import type { ExamOption, ScoreEntryRow, ScoreStats } from '../../types/score'
+import type {
+  ExamOption,
+  ScoreChangeHistory,
+  ScoreEntryRow,
+  ScoreStats,
+} from '../../types/score'
 
 interface FilterOption {
   id: number
@@ -24,6 +34,14 @@ const rows = ref<ScoreEntryRow[]>([])
 const stats = ref<ScoreStats | null>(null)
 const loadingOptions = ref(false)
 const loading = ref(false)
+const saving = ref(false)
+const importing = ref(false)
+const publishing = ref(false)
+const editing = ref(false)
+const changeReason = ref('')
+const historyVisible = ref(false)
+const historyLoading = ref(false)
+const historyRows = ref<ScoreChangeHistory[]>([])
 let querySerial = 0
 
 const grades = computed<FilterOption[]>(() => {
@@ -92,6 +110,9 @@ const emptyText = computed(() => {
   }
   return '当前考试尚未录入该科目成绩'
 })
+const isPublished = computed(
+  () => stats.value?.releaseStatus === 'PUBLISHED',
+)
 
 function syncSelections() {
   if (!classes.value.some((item) => item.id === selectedClassId.value)) {
@@ -132,10 +153,178 @@ async function loadScores() {
     }
     rows.value = entryRows
     stats.value = statistics
+    editing.value = false
   } finally {
     if (serial === querySerial) {
       loading.value = false
     }
+  }
+}
+
+async function saveScores() {
+  if (!selectedExamId.value || !selectedClassId.value || !selectedSubjectId.value) {
+    return
+  }
+  const records = rows.value
+    .filter((row) => row.isAbsent === 1 || row.score != null)
+    .map((row) => ({
+      studentId: row.studentId,
+      score: row.isAbsent === 1 ? undefined : row.score,
+      absent: row.isAbsent === 1,
+      remark: row.remark || undefined,
+    }))
+  if (records.length === 0) {
+    ElMessage.warning('暂无可保存的成绩')
+    return
+  }
+  saving.value = true
+  try {
+    await scoreApi.batchSave({
+      examId: selectedExamId.value,
+      classId: selectedClassId.value,
+      subjectId: selectedSubjectId.value,
+      changeReason: changeReason.value.trim() || undefined,
+      records,
+    })
+    ElMessage.success('成绩修改已保存并记录历史')
+    editing.value = false
+    await loadScores()
+  } finally {
+    saving.value = false
+  }
+}
+
+async function handleImport(request: UploadRequestOptions) {
+  if (!selectedExamId.value || !selectedClassId.value || !selectedSubjectId.value) {
+    return
+  }
+  importing.value = true
+  try {
+    const result = await scoreApi.importScores(
+      selectedExamId.value,
+      selectedClassId.value,
+      selectedSubjectId.value,
+      request.file,
+      changeReason.value.trim() || '管理员批量导入',
+    )
+    if (result.imported) {
+      ElMessage.success(`成功导入 ${result.successCount} 条成绩`)
+      request.onSuccess(result)
+      await loadScores()
+      return
+    }
+    const details = result.errors
+      .slice(0, 10)
+      .map((item) => `第 ${item.rowNumber} 行：${item.message}`)
+      .join('\n')
+    await ElMessageBox.alert(
+      `${result.message}\n${details}`,
+      '成绩导入失败',
+      { type: 'error', confirmButtonText: '知道了' },
+    ).catch(() => undefined)
+  } catch {
+    // The HTTP interceptor displays request-level errors.
+  } finally {
+    importing.value = false
+  }
+}
+
+async function downloadTemplate() {
+  if (!selectedExamId.value || !selectedClassId.value || !selectedSubjectId.value) {
+    return
+  }
+  await scoreApi.downloadImportTemplate(
+    selectedExamId.value,
+    selectedClassId.value,
+    selectedSubjectId.value,
+  )
+  ElMessage.success('成绩导入模板已开始下载')
+}
+
+async function exportScores() {
+  if (!selectedExamId.value || !selectedClassId.value) {
+    return
+  }
+  await scoreApi.exportScores(selectedExamId.value, selectedClassId.value)
+  ElMessage.success('班级成绩单已开始下载')
+}
+
+async function publishScores() {
+  if (!selectedExamId.value || !selectedClassId.value || !selectedSubjectId.value) {
+    return
+  }
+  try {
+    await ElMessageBox.confirm(
+      `确认发布“${scopeTitle.value} · ${selectedSubject.value?.label}”成绩吗？发布后学生和家长可查看。`,
+      '发布成绩',
+      {
+        type: 'warning',
+        confirmButtonText: '发布并通知',
+        cancelButtonText: '取消',
+      },
+    )
+  } catch {
+    return
+  }
+  publishing.value = true
+  try {
+    const result = await scoreApi.publishScores(
+      selectedExamId.value,
+      selectedClassId.value,
+      selectedSubjectId.value,
+    )
+    ElMessage.success(`成绩已发布，已通知 ${result.notifiedCount} 人`)
+    await loadScores()
+  } finally {
+    publishing.value = false
+  }
+}
+
+async function withdrawScores() {
+  if (!selectedExamId.value || !selectedClassId.value || !selectedSubjectId.value) {
+    return
+  }
+  try {
+    await ElMessageBox.confirm(
+      '撤回后学生和家长将暂时看不到本次成绩，确认继续吗？',
+      '撤回成绩发布',
+      {
+        type: 'warning',
+        confirmButtonText: '确认撤回',
+        cancelButtonText: '取消',
+      },
+    )
+  } catch {
+    return
+  }
+  publishing.value = true
+  try {
+    await scoreApi.withdrawScores(
+      selectedExamId.value,
+      selectedClassId.value,
+      selectedSubjectId.value,
+    )
+    ElMessage.success('成绩发布已撤回')
+    await loadScores()
+  } finally {
+    publishing.value = false
+  }
+}
+
+async function openHistory() {
+  if (!selectedExamId.value || !selectedClassId.value || !selectedSubjectId.value) {
+    return
+  }
+  historyVisible.value = true
+  historyLoading.value = true
+  try {
+    historyRows.value = await scoreApi.history(
+      selectedExamId.value,
+      selectedClassId.value,
+      selectedSubjectId.value,
+    )
+  } finally {
+    historyLoading.value = false
   }
 }
 
@@ -164,6 +353,32 @@ function formatNumber(value?: number) {
 
 function formatAverage(value?: number) {
   return value == null ? '—' : Number(value).toFixed(2)
+}
+
+function formatHistoryValue(
+  score?: number,
+  absent?: number,
+  remark?: string,
+) {
+  if (absent === 1) {
+    return '缺考'
+  }
+  if (score == null) {
+    return '未录入'
+  }
+  return `${Number(score).toFixed(2)}${remark ? `（${remark}）` : ''}`
+}
+
+function formatDate(value?: string) {
+  return value
+    ? new Date(value).toLocaleString('zh-CN', { hour12: false })
+    : '—'
+}
+
+function onAbsentChange(row: ScoreEntryRow) {
+  if (row.isAbsent === 1) {
+    row.score = undefined
+  }
 }
 
 function rowStatus(row: ScoreEntryRow) {
@@ -198,7 +413,57 @@ onMounted(loadOptions)
     <header class="page-heading">
       <div>
         <h2>成绩查询</h2>
-        <p>按年级、班级、科目查看已发布考试的学生成绩和班级统计。</p>
+        <p>按年级、班级、科目查看成绩，管理员可发布、撤回、修正并查看修改历史。</p>
+      </div>
+      <div class="heading-actions">
+        <ElTag
+          v-if="stats"
+          :type="isPublished ? 'success' : stats.releaseStatus === 'WITHDRAWN' ? 'warning' : 'info'"
+          effect="light"
+        >
+          {{ isPublished ? '已发布' : stats.releaseStatus === 'WITHDRAWN' ? '发布已撤回' : '未发布' }}
+        </ElTag>
+        <ElButton :disabled="!rows.length" @click="downloadTemplate">下载模板</ElButton>
+        <ElUpload
+          accept=".xlsx,.csv"
+          :disabled="!rows.length || importing"
+          :http-request="handleImport"
+          :show-file-list="false"
+        >
+          <ElButton :disabled="!rows.length" :loading="importing">导入成绩</ElButton>
+        </ElUpload>
+        <ElButton :disabled="!rows.length" @click="exportScores">导出成绩单</ElButton>
+        <ElButton :disabled="!rows.length" @click="openHistory">修改历史</ElButton>
+        <ElButton
+          v-if="!isPublished"
+          :disabled="!rows.length"
+          :loading="publishing"
+          type="success"
+          @click="publishScores"
+        >
+          发布成绩
+        </ElButton>
+        <ElButton
+          v-else
+          :disabled="!rows.length"
+          :loading="publishing"
+          type="warning"
+          @click="withdrawScores"
+        >
+          撤回发布
+        </ElButton>
+        <ElButton v-if="!editing" :disabled="!rows.length" @click="editing = true">
+          修改成绩
+        </ElButton>
+        <ElButton v-else @click="editing = false">取消修改</ElButton>
+        <ElButton
+          v-if="editing"
+          :loading="saving"
+          type="primary"
+          @click="saveScores"
+        >
+          保存修改
+        </ElButton>
       </div>
     </header>
 
@@ -271,6 +536,10 @@ onMounted(loadOptions)
 
     <div class="stats-grid">
       <article>
+        <span>班级人数</span>
+        <strong>{{ stats?.classStudentCount ?? 0 }}</strong>
+      </article>
+      <article>
         <span>已录入</span>
         <strong>{{ stats?.enteredCount ?? 0 }}</strong>
       </article>
@@ -287,9 +556,37 @@ onMounted(loadOptions)
         <strong>{{ formatAverage(stats?.lowestScore) }}</strong>
       </article>
       <article>
+        <span>及格率</span>
+        <strong>{{ formatAverage(stats?.passRate) }}%</strong>
+      </article>
+      <article>
+        <span>优秀率</span>
+        <strong>{{ formatAverage(stats?.excellentRate) }}%</strong>
+      </article>
+      <article>
         <span>缺考</span>
         <strong>{{ stats?.absentCount ?? 0 }}</strong>
       </article>
+    </div>
+
+    <div v-if="stats?.distribution?.length" class="distribution-card">
+      <div class="distribution-heading">
+        <div>
+          <h3>分数段分布</h3>
+          <p>及格 {{ stats.passCount }} 人，优秀 {{ stats.excellentCount }} 人。</p>
+        </div>
+        <ElTag effect="plain">已录入 {{ stats.enteredCount }} / {{ stats.classStudentCount }}</ElTag>
+      </div>
+      <div class="distribution-list">
+        <div v-for="item in stats.distribution" :key="item.range">
+          <span>{{ item.range }} · {{ item.count }} 人</span>
+          <ElProgress
+            :percentage="Number(item.percentage)"
+            :show-text="false"
+            :stroke-width="8"
+          />
+        </div>
+      </div>
     </div>
 
     <div class="data-card">
@@ -303,6 +600,15 @@ onMounted(loadOptions)
         <ElTag v-if="selectedSubject" type="primary" effect="light">
           {{ selectedSubject.label }} · 满分 {{ formatNumber(selectedSubject.fullScore) }}
         </ElTag>
+      </div>
+      <div v-if="editing" class="change-reason-row">
+        <span>修改原因</span>
+        <ElInput
+          v-model="changeReason"
+          clearable
+          maxlength="255"
+          placeholder="建议填写修改原因，例如复核后更正、补录缺考备注"
+        />
       </div>
       <div class="table-wrap">
         <ElTable
@@ -318,9 +624,36 @@ onMounted(loadOptions)
               <div class="muted-text">{{ row.studentNo }}</div>
             </template>
           </ElTableColumn>
+          <ElTableColumn label="排名" width="90">
+            <template #default="{ row }">
+              <strong v-if="row.classRank">第 {{ row.classRank }} 名</strong>
+              <span v-else class="muted-text">—</span>
+            </template>
+          </ElTableColumn>
+          <ElTableColumn label="缺考" width="105">
+            <template #default="{ row }">
+              <ElSwitch
+                v-if="editing"
+                v-model="row.isAbsent"
+                :active-value="1"
+                :inactive-value="0"
+                @change="onAbsentChange(row)"
+              />
+              <span v-else-if="row.isAbsent === 1" class="score-absent">缺考</span>
+              <span v-else>正常</span>
+            </template>
+          </ElTableColumn>
           <ElTableColumn label="成绩" min-width="190">
             <template #default="{ row }">
-              <span v-if="row.isAbsent === 1" class="score-absent">缺考</span>
+              <ElInputNumber
+                v-if="editing && row.isAbsent !== 1"
+                v-model="row.score"
+                :min="0"
+                :max="selectedSubject?.fullScore || 999"
+                :precision="2"
+                placeholder="未录入"
+              />
+              <span v-else-if="row.isAbsent === 1" class="score-absent">缺考</span>
               <span v-else-if="row.score == null" class="muted-text">未录入</span>
               <span v-else class="score-value">
                 {{ formatNumber(row.score) }}
@@ -337,12 +670,61 @@ onMounted(loadOptions)
           </ElTableColumn>
           <ElTableColumn label="备注" min-width="260">
             <template #default="{ row }">
-              {{ row.remark || '—' }}
+              <ElInput
+                v-if="editing"
+                v-model="row.remark"
+                maxlength="255"
+                placeholder="可选"
+              />
+              <template v-else>{{ row.remark || '—' }}</template>
             </template>
           </ElTableColumn>
         </ElTable>
       </div>
     </div>
+
+    <ElDrawer v-model="historyVisible" size="820px" title="成绩修改历史">
+      <ElAlert
+        :closable="false"
+        title="发布前后的每次录入、导入和修正均保留版本；发布后只有管理员可以修改。"
+        type="info"
+      />
+      <ElTable
+        v-loading="historyLoading"
+        :data="historyRows"
+        empty-text="暂无成绩修改历史"
+        style="margin-top: 18px"
+      >
+        <ElTableColumn label="学生" width="150">
+          <template #default="{ row }">
+            <strong>{{ row.studentName }}</strong>
+            <div class="muted-text">{{ row.studentNo }}</div>
+          </template>
+        </ElTableColumn>
+        <ElTableColumn label="版本" width="70">
+          <template #default="{ row }">V{{ row.revisionNo }}</template>
+        </ElTableColumn>
+        <ElTableColumn label="修改前" min-width="110">
+          <template #default="{ row }">
+            {{ row.oldIsAbsent == null && row.oldScore == null ? '首次录入' : formatHistoryValue(row.oldScore, row.oldIsAbsent, row.oldRemark) }}
+          </template>
+        </ElTableColumn>
+        <ElTableColumn label="修改后" min-width="110">
+          <template #default="{ row }">
+            {{ formatHistoryValue(row.newScore, row.newIsAbsent, row.newRemark) }}
+          </template>
+        </ElTableColumn>
+        <ElTableColumn label="原因" min-width="150">
+          <template #default="{ row }">{{ row.changeReason || '未填写' }}</template>
+        </ElTableColumn>
+        <ElTableColumn label="操作人/时间" width="170">
+          <template #default="{ row }">
+            <div>{{ row.changedBy }}</div>
+            <div class="muted-text">{{ formatDate(row.changedAt) }}</div>
+          </template>
+        </ElTableColumn>
+      </ElTable>
+    </ElDrawer>
   </section>
 </template>
 
@@ -373,7 +755,7 @@ onMounted(loadOptions)
 
 .stats-grid {
   display: grid;
-  grid-template-columns: repeat(5, 1fr);
+  grid-template-columns: repeat(4, 1fr);
   gap: 14px;
 }
 
@@ -437,5 +819,81 @@ onMounted(loadOptions)
 .score-absent {
   color: #c45656;
   font-weight: 700;
+}
+
+.heading-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.distribution-card {
+  padding: 20px 22px;
+  border: 1px solid #e7ecf4;
+  border-radius: 15px;
+  background: var(--app-card);
+}
+
+.distribution-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.distribution-heading h3 {
+  margin: 0;
+  color: #20324e;
+  font-size: 16px;
+}
+
+.distribution-heading p {
+  margin: 6px 0 0;
+  color: #8a96a8;
+  font-size: 12px;
+}
+
+.distribution-list {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 14px;
+  margin-top: 18px;
+}
+
+.distribution-list > div {
+  padding: 14px;
+  border-radius: 10px;
+  background: #edf6fb;
+}
+
+.distribution-list span {
+  display: block;
+  margin-bottom: 9px;
+  color: #526981;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.change-reason-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 14px 22px;
+  border-bottom: 1px solid #dcedf7;
+  background: #fff9ee;
+}
+
+.change-reason-row span {
+  flex: 0 0 auto;
+  color: #8b6424;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+@media (max-width: 1120px) {
+  .distribution-list {
+    grid-template-columns: repeat(2, 1fr);
+  }
 }
 </style>

@@ -124,6 +124,17 @@ export const assignmentApi = {
     })
   },
 
+  batchGrade(data: {
+    assignmentId: number
+    records: { submissionId: number; score?: number; comment?: string }[]
+  }) {
+    return request<number>({
+      method: 'post',
+      url: '/submissions/batch-grade',
+      data,
+    })
+  },
+
   returnSubmission(submissionId: number, reason: string) {
     return request<void>({
       method: 'post',

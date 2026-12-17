@@ -1,5 +1,6 @@
 package com.homeschool.platform.module.user.dto;
 
+import com.homeschool.platform.common.validation.PasswordPolicy;
 import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Pattern;
@@ -14,6 +15,7 @@ public record CreateUserRequest(
 
         @NotBlank(message = "初始密码不能为空")
         @Size(min = 8, max = 72, message = "密码长度必须为 8 到 72 个字符")
+        @Pattern(regexp = PasswordPolicy.REGEX, message = PasswordPolicy.DESCRIPTION)
         String password,
 
         @NotBlank(message = "姓名不能为空")
@@ -21,6 +23,7 @@ public record CreateUserRequest(
         String realName,
 
         @Size(max = 20, message = "手机号不能超过 20 个字符")
+        @Pattern(regexp = "^$|^1[3-9]\\d{9}$", message = "手机号格式不正确")
         String phone,
 
         @Email(message = "邮箱格式不正确")
@@ -28,9 +31,7 @@ public record CreateUserRequest(
         String email,
 
         @NotBlank(message = "角色不能为空")
-        @Pattern(
-                regexp = "ADMIN|TEACHER|STUDENT|PARENT",
-                message = "角色编码不正确")
+        @Pattern(regexp = "^[A-Z][A-Z0-9_]{1,29}$", message = "角色编码格式不正确")
         String roleCode,
 
         @Size(max = 30, message = "工号或学号不能超过 30 个字符")

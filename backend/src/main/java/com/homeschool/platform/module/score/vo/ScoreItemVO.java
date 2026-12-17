@@ -22,5 +22,7 @@ public class ScoreItemVO {
     private BigDecimal fullScore;
     private Integer isAbsent;
     private String remark;
+    private Integer classRank;
+    private Integer classSize;
 }
 

@@ -28,7 +28,7 @@ import java.util.Map;
 
 @Tag(name = "校园通知")
 @RestController
-@RequestMapping("/api/notices")
+@RequestMapping("/api/v1/notices")
 public class NoticeController {
 
     private final NoticeService noticeService;
@@ -47,7 +47,7 @@ public class NoticeController {
 
     @Operation(summary = "分页查询当前管理员或教师可管理的通知")
     @GetMapping("/manage")
-    @PreAuthorize("hasAnyRole('ADMIN', 'TEACHER')")
+    @PreAuthorize("hasAuthority('notice:manage')")
     public ApiResponse<PageResponse<NoticeVO>> managePage(
             NoticeQuery query,
             @AuthenticationPrincipal UserPrincipal principal) {
@@ -56,7 +56,7 @@ public class NoticeController {
 
     @Operation(summary = "查询通知发布范围和班级选项")
     @GetMapping("/options")
-    @PreAuthorize("hasAnyRole('ADMIN', 'TEACHER')")
+    @PreAuthorize("hasAuthority('notice:manage')")
     public ApiResponse<NoticeOptionsVO> options(
             @AuthenticationPrincipal UserPrincipal principal) {
         return ApiResponse.success(noticeService.options(principal));
@@ -72,7 +72,7 @@ public class NoticeController {
 
     @Operation(summary = "创建通知草稿")
     @PostMapping
-    @PreAuthorize("hasAnyRole('ADMIN', 'TEACHER')")
+    @PreAuthorize("hasAuthority('notice:manage')")
     public ApiResponse<Map<String, Long>> create(
             @Valid @RequestBody NoticeSaveRequest request,
             @AuthenticationPrincipal UserPrincipal principal) {
@@ -81,7 +81,7 @@ public class NoticeController {
 
     @Operation(summary = "更新草稿或已发布通知")
     @PutMapping("/{noticeId}")
-    @PreAuthorize("hasAnyRole('ADMIN', 'TEACHER')")
+    @PreAuthorize("hasAuthority('notice:manage')")
     public ApiResponse<Void> update(
             @PathVariable Long noticeId,
             @Valid @RequestBody NoticeSaveRequest request,
@@ -92,7 +92,7 @@ public class NoticeController {
 
     @Operation(summary = "发布通知")
     @PostMapping("/{noticeId}/publish")
-    @PreAuthorize("hasAnyRole('ADMIN', 'TEACHER')")
+    @PreAuthorize("hasAuthority('notice:manage')")
     public ApiResponse<Void> publish(
             @PathVariable Long noticeId,
             @AuthenticationPrincipal UserPrincipal principal) {
@@ -102,7 +102,7 @@ public class NoticeController {
 
     @Operation(summary = "撤回通知")
     @PostMapping("/{noticeId}/withdraw")
-    @PreAuthorize("hasAnyRole('ADMIN', 'TEACHER')")
+    @PreAuthorize("hasAuthority('notice:manage')")
     public ApiResponse<Void> withdraw(
             @PathVariable Long noticeId,
             @AuthenticationPrincipal UserPrincipal principal) {
@@ -110,9 +110,20 @@ public class NoticeController {
         return ApiResponse.success();
     }
 
+    @Operation(summary = "提醒未读用户")
+    @PostMapping("/{noticeId}/remind")
+    @PreAuthorize("hasAuthority('notice:manage')")
+    public ApiResponse<Map<String, Integer>> remind(
+            @PathVariable Long noticeId,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        return ApiResponse.success(Map.of(
+                "remindedCount",
+                noticeService.remind(noticeId, principal)));
+    }
+
     @Operation(summary = "删除通知草稿")
     @DeleteMapping("/{noticeId}")
-    @PreAuthorize("hasAnyRole('ADMIN', 'TEACHER')")
+    @PreAuthorize("hasAuthority('notice:manage')")
     public ApiResponse<Void> deleteDraft(
             @PathVariable Long noticeId,
             @AuthenticationPrincipal UserPrincipal principal) {
@@ -131,7 +142,7 @@ public class NoticeController {
 
     @Operation(summary = "分页查询通知阅读记录")
     @GetMapping("/{noticeId}/readers")
-    @PreAuthorize("hasAnyRole('ADMIN', 'TEACHER')")
+    @PreAuthorize("hasAuthority('notice:manage')")
     public ApiResponse<PageResponse<NoticeReaderVO>> readers(
             @PathVariable Long noticeId,
             @RequestParam(defaultValue = "1") long page,

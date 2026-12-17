@@ -27,7 +27,9 @@ public interface AssignmentQueryMapper {
                    sub.subject_name,
                    a.title,
                    a.content,
+                   a.assignment_type,
                    a.deadline,
+                   a.late_submit_hours,
                    a.max_score,
                    a.status,
                    a.published_at,
@@ -40,6 +42,9 @@ public interface AssignmentQueryMapper {
                    (SELECT COUNT(*) FROM assignment_submission s2
                     WHERE s2.assignment_id = a.id AND s2.status = 'GRADED')
                        AS graded_count,
+                   (SELECT COUNT(*) FROM assignment_submission s4
+                    WHERE s4.assignment_id = a.id AND s4.status = 'LATE')
+                       AS late_count,
                    (
                      (SELECT COUNT(*) FROM student_class sc2
                       WHERE sc2.class_id = a.class_id AND sc2.status = 'CURRENT' AND sc2.deleted = 0)
@@ -84,7 +89,9 @@ public interface AssignmentQueryMapper {
                    sub.subject_name,
                    a.title,
                    a.content,
+                   a.assignment_type,
                    a.deadline,
+                   a.late_submit_hours,
                    a.max_score,
                    a.status,
                    a.published_at,
@@ -145,7 +152,9 @@ public interface AssignmentQueryMapper {
                    sub.subject_name,
                    a.title,
                    a.content,
+                   a.assignment_type,
                    a.deadline,
+                   a.late_submit_hours,
                    a.max_score,
                    a.status,
                    a.published_at,

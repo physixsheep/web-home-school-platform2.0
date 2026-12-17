@@ -22,7 +22,12 @@ public class UserDetailsServiceImpl implements UserDetailsService {
     @Override
     public UserDetails loadUserByUsername(String username) throws UsernameNotFoundException {
         SysUser user = userMapper.selectOne(
-                Wrappers.<SysUser>lambdaQuery().eq(SysUser::getUsername, username));
+                Wrappers.<SysUser>lambdaQuery()
+                        .and(query -> query
+                                .eq(SysUser::getUsername, username)
+                                .or()
+                                .eq(SysUser::getPhone, username))
+                        .last("LIMIT 1"));
         if (user == null) {
             throw new UsernameNotFoundException("账号不存在");
         }
@@ -31,6 +36,7 @@ public class UserDetailsServiceImpl implements UserDetailsService {
         if (roles.isEmpty()) {
             throw new UsernameNotFoundException("账号未分配有效角色");
         }
+        List<String> permissions = userMapper.selectPermissionCodesByUserId(user.getId());
         return new UserPrincipal(
                 user.getId(),
                 user.getUsername(),
@@ -38,7 +44,11 @@ public class UserDetailsServiceImpl implements UserDetailsService {
                 user.getRealName(),
                 user.getStatus(),
                 user.getTokenVersion(),
-                roles);
+                user.getMustChangePassword() != null
+                        && user.getMustChangePassword() == 1,
+                roles,
+                permissions,
+                user.getLockedUntil());
     }
 }
 

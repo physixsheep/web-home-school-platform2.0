@@ -13,5 +13,6 @@ public class ScoreEntryRowVO {
     private BigDecimal score;
     private Integer isAbsent;
     private String remark;
+    private Integer classRank;
 }
 

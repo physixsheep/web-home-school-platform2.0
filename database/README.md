@@ -24,6 +24,13 @@
 | `17_class_name_numeric.sql` | 将班级名称和学生/家长姓名中的班级序号统一为阿拉伯数字 |
 | `18_clear_business_data_and_reindex.sql` | 清空通知、作业、成绩、请假等业务记录，并重排保留表主键 |
 | `19_demo_midterm_scores.sql` | 演示用：高一至高三期中考试及 5400 条全科成绩 |
+| `20_security_rbac.sql` | 权限点、角色权限、刷新令牌与登录锁定字段的可重复迁移及默认权限映射 |
+| `21_user_role_registration.sql` | 首次改密字段、角色基础类型、角色管理菜单与权限迁移 |
+| `22_notice_enhancements.sql` | 通知类型、置顶、有效期、提醒时间及站内消息中心迁移 |
+| `23_assignment_enhancements.sql` | 作业类型、迟交宽限、迟交状态及自动提醒记录迁移 |
+| `24_score_enhancements.sql` | 成绩版本、发布状态、修改历史及旧成绩发布兼容迁移 |
+| `25_attendance_schema.sql` | 每日考勤、异常提醒记录、考勤权限与角色菜单 |
+| `26_backup_schema.sql` | 备份记录、表内容清单、备份权限与管理员菜单 |
 | `init_all.sql` | 一次初始化全部表与测试数据 |
 
 本地初始化顺序：
@@ -54,6 +61,13 @@ mysql --default-character-set=utf8mb4 -u root -p home_school_platform -e "source
 mysql --default-character-set=utf8mb4 -u root -p home_school_platform -e "source database/16_statistics_demo_data.sql"
 mysql --default-character-set=utf8mb4 -u root -p home_school_platform -e "source database/17_class_name_numeric.sql"
 mysql --default-character-set=utf8mb4 -u root -p home_school_platform -e "source database/19_demo_midterm_scores.sql"
+mysql --default-character-set=utf8mb4 -u root -p home_school_platform -e "source database/20_security_rbac.sql"
+mysql --default-character-set=utf8mb4 -u root -p home_school_platform -e "source database/21_user_role_registration.sql"
+mysql --default-character-set=utf8mb4 -u root -p home_school_platform -e "source database/22_notice_enhancements.sql"
+mysql --default-character-set=utf8mb4 -u root -p home_school_platform -e "source database/23_assignment_enhancements.sql"
+mysql --default-character-set=utf8mb4 -u root -p home_school_platform -e "source database/24_score_enhancements.sql"
+mysql --default-character-set=utf8mb4 -u root -p home_school_platform -e "source database/25_attendance_schema.sql"
+mysql --default-character-set=utf8mb4 -u root -p home_school_platform -e "source database/26_backup_schema.sql"
 ```
 
 `19_demo_midterm_scores.sql` 仅用于演示。正式交付前可删除该文件，并移除 `init_all.sql` 中对它的 `SOURCE` 引用。

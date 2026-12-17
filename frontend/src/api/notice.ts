@@ -13,6 +13,7 @@ export const noticeApi = {
     page: number
     size: number
     keyword?: string
+    noticeType?: string
   }) {
     return request<PageResult<NoticeRow>>({
       method: 'get',
@@ -27,6 +28,7 @@ export const noticeApi = {
     keyword?: string
     status?: string
     scopeType?: string
+    noticeType?: string
   }) {
     return request<PageResult<NoticeRow>>({
       method: 'get',
@@ -76,6 +78,13 @@ export const noticeApi = {
     return request<void>({
       method: 'post',
       url: `/notices/${noticeId}/withdraw`,
+    })
+  },
+
+  remind(noticeId: number) {
+    return request<{ remindedCount: number }>({
+      method: 'post',
+      url: `/notices/${noticeId}/remind`,
     })
   },
 

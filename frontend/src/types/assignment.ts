@@ -11,17 +11,20 @@ export interface AssignmentRow {
   subjectName: string
   title: string
   content: string
+  assignmentType: 'WRITTEN' | 'ORAL' | 'PRACTICAL'
   deadline: string
+  lateSubmitHours: number
   maxScore?: number
   status: 'DRAFT' | 'PUBLISHED' | 'CLOSED'
   publishedAt?: string
   studentCount?: number
   submittedCount?: number
   gradedCount?: number
+  lateCount?: number
   unsubmittedCount?: number
   submissionId?: number
   targetStudentId?: number
-  submissionStatus?: 'UNSUBMITTED' | 'SUBMITTED' | 'GRADED' | 'RETURNED'
+  submissionStatus?: 'UNSUBMITTED' | 'SUBMITTED' | 'LATE' | 'GRADED' | 'RETURNED'
   submissionContent?: string
   attemptCount?: number
   submittedAt?: string
@@ -38,7 +41,7 @@ export interface SubmissionRow {
   studentName: string
   studentNo: string
   submissionId?: number
-  status: 'UNSUBMITTED' | 'SUBMITTED' | 'GRADED' | 'RETURNED'
+  status: 'UNSUBMITTED' | 'SUBMITTED' | 'LATE' | 'GRADED' | 'RETURNED'
   attemptCount?: number
   content?: string
   submittedAt?: string
@@ -67,9 +70,11 @@ export interface AssignmentOptions {
 export interface AssignmentSavePayload {
   title: string
   content: string
+  assignmentType: 'WRITTEN' | 'ORAL' | 'PRACTICAL'
   classId: number
   subjectId: number
   deadline: string
+  lateSubmitHours: number
   maxScore?: number
   attachmentIds: number[]
 }

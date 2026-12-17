@@ -19,6 +19,11 @@ public class NoticeVO {
     private String className;
     private String title;
     private String content;
+    private String noticeType;
+    private Integer isTop;
+    private LocalDateTime expiresAt;
+    private LocalDateTime remindedAt;
+    private Boolean canWithdraw;
     private String status;
     private LocalDateTime publishedAt;
     private LocalDateTime withdrawnAt;

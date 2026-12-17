@@ -22,6 +22,7 @@ storage/upload/*
 storage/temp/*
 !storage/upload/.gitkeep
 !storage/temp/.gitkeep
+backups/
 
 # IDE and OS
 .idea/

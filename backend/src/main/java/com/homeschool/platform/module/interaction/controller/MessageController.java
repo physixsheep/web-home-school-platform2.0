@@ -28,7 +28,7 @@ import java.util.Map;
 
 @Tag(name = "家校互动")
 @RestController
-@RequestMapping("/api/messages")
+@RequestMapping("/api/v1/messages")
 public class MessageController {
 
     private final MessageService messageService;
@@ -39,7 +39,7 @@ public class MessageController {
 
     @Operation(summary = "学生或家长查询自己发起的留言")
     @GetMapping("/mine")
-    @PreAuthorize("hasAnyRole('STUDENT', 'PARENT')")
+    @PreAuthorize("hasAuthority('message:read')")
     public ApiResponse<PageResponse<MessageVO>> mine(
             MessageQuery query,
             @AuthenticationPrincipal UserPrincipal principal) {
@@ -48,7 +48,7 @@ public class MessageController {
 
     @Operation(summary = "教师查询收件箱或管理员审计全部留言")
     @GetMapping("/received")
-    @PreAuthorize("hasAnyRole('ADMIN', 'TEACHER')")
+    @PreAuthorize("hasAuthority('message:read')")
     public ApiResponse<PageResponse<MessageVO>> received(
             MessageQuery query,
             @AuthenticationPrincipal UserPrincipal principal) {
@@ -57,7 +57,7 @@ public class MessageController {
 
     @Operation(summary = "查询可留言的本班教师")
     @GetMapping("/options/teachers")
-    @PreAuthorize("hasAnyRole('STUDENT', 'PARENT')")
+    @PreAuthorize("hasAuthority('message:read')")
     public ApiResponse<List<EntityOptionVO>> teacherOptions(
             @RequestParam(required = false) Long studentId,
             @AuthenticationPrincipal UserPrincipal principal) {
@@ -74,7 +74,7 @@ public class MessageController {
 
     @Operation(summary = "学生或家长发起留言")
     @PostMapping
-    @PreAuthorize("hasAnyRole('STUDENT', 'PARENT')")
+    @PreAuthorize("hasAuthority('message:create')")
     public ApiResponse<Map<String, Long>> create(
             @Valid @RequestBody MessageCreateRequest request,
             @AuthenticationPrincipal UserPrincipal principal) {
@@ -85,7 +85,7 @@ public class MessageController {
 
     @Operation(summary = "接收教师标记留言已读")
     @PostMapping("/{messageId}/read")
-    @PreAuthorize("hasRole('TEACHER')")
+    @PreAuthorize("hasAuthority('message:reply')")
     public ApiResponse<Void> markRead(
             @PathVariable Long messageId,
             @AuthenticationPrincipal UserPrincipal principal) {
@@ -95,6 +95,7 @@ public class MessageController {
 
     @Operation(summary = "会话双方回复留言")
     @PostMapping("/{messageId}/replies")
+    @PreAuthorize("hasAuthority('message:reply')")
     public ApiResponse<Void> reply(
             @PathVariable Long messageId,
             @Valid @RequestBody MessageReplyRequest request,
@@ -105,7 +106,7 @@ public class MessageController {
 
     @Operation(summary = "接收教师关闭留言会话")
     @PostMapping("/{messageId}/close")
-    @PreAuthorize("hasRole('TEACHER')")
+    @PreAuthorize("hasAuthority('message:reply')")
     public ApiResponse<Void> close(
             @PathVariable Long messageId,
             @AuthenticationPrincipal UserPrincipal principal) {

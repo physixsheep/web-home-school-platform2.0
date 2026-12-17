@@ -5,6 +5,9 @@ import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.homeschool.platform.common.api.PageResponse;
 import com.homeschool.platform.common.constant.RoleCodes;
 import com.homeschool.platform.common.exception.BusinessException;
+import com.homeschool.platform.common.validation.RichTextSanitizer;
+import com.homeschool.platform.module.assignment.dto.AssignmentBatchGradeItem;
+import com.homeschool.platform.module.assignment.dto.AssignmentBatchGradeRequest;
 import com.homeschool.platform.module.assignment.dto.AssignmentGradeRequest;
 import com.homeschool.platform.module.assignment.dto.AssignmentQuery;
 import com.homeschool.platform.module.assignment.dto.AssignmentReturnRequest;
@@ -34,6 +37,7 @@ import org.springframework.util.StringUtils;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
+import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
@@ -253,9 +257,17 @@ public class AssignmentService {
             throw new BusinessException(409, "已批改作业不能直接重交，请先联系教师退回");
         }
         boolean returned = existing != null && "RETURNED".equals(existing.getStatus());
-        if (LocalDateTime.now().isAfter(assignment.getDeadline()) && !returned) {
-            throw new BusinessException(409, "作业已截止，不能提交");
+        LocalDateTime now = LocalDateTime.now();
+        int lateHours = assignment.getLateSubmitHours() == null
+                ? 12
+                : assignment.getLateSubmitHours();
+        LocalDateTime lateDeadline = assignment.getDeadline().plusHours(lateHours);
+        if (now.isAfter(lateDeadline) && !returned) {
+            throw new BusinessException(409, "作业已超过迟交截止时间，不能提交");
         }
+        String submittedStatus = !returned && now.isAfter(assignment.getDeadline())
+                ? "LATE"
+                : "SUBMITTED";
         boolean hasContent = StringUtils.hasText(request.content());
         boolean hasFiles = request.attachmentIds() != null
                 && !request.attachmentIds().isEmpty();
@@ -271,15 +283,15 @@ public class AssignmentService {
             submission.setStudentId(student.getId());
             submission.setAttemptCount(1);
             submission.setVersion(0);
-            submission.setSubmittedAt(LocalDateTime.now());
-            submission.setStatus("SUBMITTED");
+            submission.setSubmittedAt(now);
+            submission.setStatus(submittedStatus);
             submission.setContent(trimToNull(request.content()));
             submissionMapper.insert(submission);
         } else {
             submission.setAttemptCount(submission.getAttemptCount() + 1);
             submission.setVersion(submission.getVersion() + 1);
-            submission.setSubmittedAt(LocalDateTime.now());
-            submission.setStatus("SUBMITTED");
+            submission.setSubmittedAt(now);
+            submission.setStatus(submittedStatus);
             submission.setReturnedAt(null);
             submission.setReturnReason(null);
             submission.setContent(trimToNull(request.content()));
@@ -326,6 +338,40 @@ public class AssignmentService {
         AssignmentSubmission submission = requireSubmission(submissionId);
         Assignment assignment = requireAssignment(submission.getAssignmentId());
         accessService.requireManage(assignment, principal);
+        Teacher teacher = accessService.requireTeacher(principal);
+        saveGrade(submission, assignment, request, teacher);
+    }
+
+    @Transactional
+    public int batchGrade(
+            AssignmentBatchGradeRequest request,
+            UserPrincipal principal) {
+        Assignment assignment = requireAssignment(request.assignmentId());
+        accessService.requireManage(assignment, principal);
+        Teacher teacher = accessService.requireTeacher(principal);
+        Set<Long> seen = new HashSet<>();
+        for (AssignmentBatchGradeItem item : request.records()) {
+            if (!seen.add(item.submissionId())) {
+                throw new BusinessException("同一提交记录不能重复批改");
+            }
+            AssignmentSubmission submission = requireSubmission(item.submissionId());
+            if (!assignment.getId().equals(submission.getAssignmentId())) {
+                throw new BusinessException("提交记录不属于当前作业");
+            }
+            saveGrade(
+                    submission,
+                    assignment,
+                    new AssignmentGradeRequest(item.score(), item.comment()),
+                    teacher);
+        }
+        return request.records().size();
+    }
+
+    private void saveGrade(
+            AssignmentSubmission submission,
+            Assignment assignment,
+            AssignmentGradeRequest request,
+            Teacher teacher) {
         if ("RETURNED".equals(submission.getStatus())) {
             throw new BusinessException(409, "退回的作业需要学生重新提交后才能批改");
         }
@@ -334,7 +380,7 @@ public class AssignmentService {
                 && request.score().compareTo(assignment.getMaxScore()) > 0) {
             throw new BusinessException("作业成绩不能超过满分");
         }
-        Teacher teacher = accessService.requireTeacher(principal);
+        Long submissionId = submission.getId();
         AssignmentComment comment = commentMapper.selectOne(
                 Wrappers.<AssignmentComment>lambdaQuery()
                         .eq(AssignmentComment::getSubmissionId, submissionId));
@@ -377,11 +423,25 @@ public class AssignmentService {
     }
 
     private void apply(AssignmentSaveRequest request, Assignment assignment) {
+        String assignmentType = StringUtils.hasText(request.assignmentType())
+                ? request.assignmentType()
+                : "WRITTEN";
+        if (!Set.of("WRITTEN", "ORAL", "PRACTICAL").contains(assignmentType)) {
+            throw new BusinessException("作业类型不正确");
+        }
+        int lateSubmitHours = request.lateSubmitHours() == null
+                ? 12
+                : request.lateSubmitHours();
+        if (lateSubmitHours < 0 || lateSubmitHours > 168) {
+            throw new BusinessException("迟交小时数必须在 0 到 168 之间");
+        }
         assignment.setClassId(request.classId());
         assignment.setSubjectId(request.subjectId());
         assignment.setTitle(request.title().trim());
-        assignment.setContent(request.content().trim());
+        assignment.setContent(RichTextSanitizer.clean(request.content()));
+        assignment.setAssignmentType(assignmentType);
         assignment.setDeadline(request.deadline());
+        assignment.setLateSubmitHours(lateSubmitHours);
         assignment.setMaxScore(request.maxScore());
     }
 
@@ -471,7 +531,7 @@ public class AssignmentService {
 
     private void validateSubmissionStatus(String status) {
         if (StringUtils.hasText(status)
-                && !Set.of("UNSUBMITTED", "SUBMITTED", "GRADED", "RETURNED")
+                && !Set.of("UNSUBMITTED", "SUBMITTED", "LATE", "GRADED", "RETURNED")
                 .contains(status)) {
             throw new BusinessException("提交状态筛选值不正确");
         }

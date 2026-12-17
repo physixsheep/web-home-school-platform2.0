@@ -9,7 +9,10 @@ CREATE TABLE IF NOT EXISTS assignment (
     subject_id BIGINT UNSIGNED NOT NULL COMMENT '学科',
     title VARCHAR(200) NOT NULL COMMENT '标题',
     content LONGTEXT NOT NULL COMMENT '作业要求',
+    assignment_type VARCHAR(20) NOT NULL DEFAULT 'WRITTEN'
+        COMMENT 'WRITTEN/ORAL/PRACTICAL',
     deadline DATETIME(3) NOT NULL COMMENT '截止时间',
+    late_submit_hours INT UNSIGNED NOT NULL DEFAULT 12 COMMENT '截止后允许迟交小时数',
     max_score DECIMAL(6,2) NULL COMMENT '满分',
     status VARCHAR(20) NOT NULL DEFAULT 'DRAFT' COMMENT 'DRAFT/PUBLISHED/CLOSED',
     published_at DATETIME(3) NULL COMMENT '发布时间',
@@ -29,6 +32,10 @@ CREATE TABLE IF NOT EXISTS assignment (
         REFERENCES subject (id) ON DELETE RESTRICT ON UPDATE RESTRICT,
     CONSTRAINT chk_assignment_status
         CHECK (status IN ('DRAFT', 'PUBLISHED', 'CLOSED')),
+    CONSTRAINT chk_assignment_type
+        CHECK (assignment_type IN ('WRITTEN', 'ORAL', 'PRACTICAL')),
+    CONSTRAINT chk_assignment_late_hours
+        CHECK (late_submit_hours <= 168),
     CONSTRAINT chk_assignment_max_score
         CHECK (max_score IS NULL OR max_score > 0)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci
@@ -40,7 +47,7 @@ CREATE TABLE IF NOT EXISTS assignment_submission (
     student_id BIGINT UNSIGNED NOT NULL COMMENT '学生',
     content LONGTEXT NULL COMMENT '提交内容',
     status VARCHAR(20) NOT NULL DEFAULT 'SUBMITTED'
-        COMMENT 'SUBMITTED/GRADED/RETURNED',
+        COMMENT 'SUBMITTED/LATE/GRADED/RETURNED',
     attempt_count INT UNSIGNED NOT NULL DEFAULT 1 COMMENT '提交次数',
     submitted_at DATETIME(3) NOT NULL COMMENT '当前提交时间',
     returned_at DATETIME(3) NULL COMMENT '退回时间',
@@ -57,9 +64,21 @@ CREATE TABLE IF NOT EXISTS assignment_submission (
     CONSTRAINT fk_submission_student FOREIGN KEY (student_id)
         REFERENCES student (id) ON DELETE RESTRICT ON UPDATE RESTRICT,
     CONSTRAINT chk_submission_status
-        CHECK (status IN ('SUBMITTED', 'GRADED', 'RETURNED'))
+        CHECK (status IN ('SUBMITTED', 'LATE', 'GRADED', 'RETURNED'))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci
   COMMENT='作业提交';
+
+CREATE TABLE IF NOT EXISTS assignment_reminder_log (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT COMMENT '主键',
+    assignment_id BIGINT UNSIGNED NOT NULL COMMENT '作业',
+    reminder_type VARCHAR(30) NOT NULL COMMENT 'BEFORE_24H/BEFORE_2H',
+    sent_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) COMMENT '发送时间',
+    PRIMARY KEY (id),
+    UNIQUE KEY uk_assignment_reminder_type (assignment_id, reminder_type),
+    CONSTRAINT fk_assignment_reminder_assignment FOREIGN KEY (assignment_id)
+        REFERENCES assignment (id) ON DELETE CASCADE ON UPDATE RESTRICT
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci
+  COMMENT='作业自动提醒记录';
 
 CREATE TABLE IF NOT EXISTS assignment_comment (
     id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT COMMENT '主键',

@@ -33,8 +33,8 @@ import java.util.Map;
 
 @Tag(name = "管理员-人员关系")
 @RestController
-@RequestMapping("/api/admin")
-@PreAuthorize("hasRole('ADMIN')")
+@RequestMapping("/api/v1/admin")
+@PreAuthorize("hasAuthority('org:manage')")
 public class RelationAdminController {
 
     private final ParentBindingService parentBindingService;

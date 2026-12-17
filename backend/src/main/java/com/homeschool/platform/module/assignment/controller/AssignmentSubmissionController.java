@@ -2,6 +2,7 @@ package com.homeschool.platform.module.assignment.controller;
 
 import com.homeschool.platform.common.api.ApiResponse;
 import com.homeschool.platform.module.assignment.dto.AssignmentGradeRequest;
+import com.homeschool.platform.module.assignment.dto.AssignmentBatchGradeRequest;
 import com.homeschool.platform.module.assignment.dto.AssignmentReturnRequest;
 import com.homeschool.platform.module.assignment.service.AssignmentService;
 import com.homeschool.platform.security.UserPrincipal;
@@ -18,8 +19,8 @@ import org.springframework.web.bind.annotation.RestController;
 
 @Tag(name = "作业批改")
 @RestController
-@RequestMapping("/api/submissions")
-@PreAuthorize("hasRole('TEACHER')")
+@RequestMapping("/api/v1/submissions")
+@PreAuthorize("hasAuthority('assignment:grade')")
 public class AssignmentSubmissionController {
 
     private final AssignmentService assignmentService;
@@ -36,6 +37,15 @@ public class AssignmentSubmissionController {
             @AuthenticationPrincipal UserPrincipal principal) {
         assignmentService.grade(submissionId, request, principal);
         return ApiResponse.success();
+    }
+
+    @Operation(summary = "批量批改作业")
+    @PostMapping("/batch-grade")
+    public ApiResponse<Integer> batchGrade(
+            @Valid @RequestBody AssignmentBatchGradeRequest request,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        return ApiResponse.success(
+                assignmentService.batchGrade(request, principal));
     }
 
     @Operation(summary = "退回学生作业")

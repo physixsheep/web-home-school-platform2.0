@@ -24,7 +24,7 @@ import java.util.Map;
 
 @Tag(name = "请假审批")
 @RestController
-@RequestMapping("/api/leaves")
+@RequestMapping("/api/v1/leaves")
 public class LeaveController {
 
     private final LeaveService leaveService;
@@ -35,7 +35,7 @@ public class LeaveController {
 
     @Operation(summary = "查询本人、绑定孩子或全校请假记录")
     @GetMapping
-    @PreAuthorize("hasAnyRole('ADMIN', 'STUDENT', 'PARENT')")
+    @PreAuthorize("hasAuthority('leave:read')")
     public ApiResponse<PageResponse<LeaveVO>> page(
             LeaveQuery query,
             @AuthenticationPrincipal UserPrincipal principal) {
@@ -44,7 +44,7 @@ public class LeaveController {
 
     @Operation(summary = "班主任查询本班请假审批列表")
     @GetMapping("/approval")
-    @PreAuthorize("hasRole('TEACHER')")
+    @PreAuthorize("hasAuthority('leave:approve')")
     public ApiResponse<PageResponse<LeaveVO>> approvalPage(
             LeaveQuery query,
             @AuthenticationPrincipal UserPrincipal principal) {
@@ -61,7 +61,7 @@ public class LeaveController {
 
     @Operation(summary = "学生提交请假申请")
     @PostMapping
-    @PreAuthorize("hasRole('STUDENT')")
+    @PreAuthorize("hasAuthority('leave:submit')")
     public ApiResponse<Map<String, Long>> create(
             @Valid @RequestBody LeaveCreateRequest request,
             @AuthenticationPrincipal UserPrincipal principal) {
@@ -72,7 +72,7 @@ public class LeaveController {
 
     @Operation(summary = "学生撤销待审批请假")
     @PostMapping("/{leaveId}/cancel")
-    @PreAuthorize("hasRole('STUDENT')")
+    @PreAuthorize("hasAuthority('leave:cancel')")
     public ApiResponse<Void> cancel(
             @PathVariable Long leaveId,
             @AuthenticationPrincipal UserPrincipal principal) {
@@ -82,7 +82,7 @@ public class LeaveController {
 
     @Operation(summary = "班主任批准或驳回请假")
     @PostMapping("/{leaveId}/decision")
-    @PreAuthorize("hasRole('TEACHER')")
+    @PreAuthorize("hasAuthority('leave:approve')")
     public ApiResponse<Void> decide(
             @PathVariable Long leaveId,
             @Valid @RequestBody LeaveDecisionRequest request,

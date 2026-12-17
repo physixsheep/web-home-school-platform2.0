@@ -1,4 +1,4 @@
-import { request } from './http'
+import { downloadAuthenticated, request } from './http'
 import type { RoleCode } from '../types/auth'
 import type {
   ClassPayload,
@@ -9,10 +9,13 @@ import type {
   GradeRow,
   PageResult,
   ParentBindingRow,
+  PermissionOption,
+  RolePayload,
   RoleOption,
   StudentClassRow,
   TeacherAssignmentRow,
   UserQuery,
+  UserImportResult,
   UserRow,
 } from '../types/organization'
 
@@ -29,6 +32,69 @@ export const adminApi = {
     return request<RoleOption[]>({
       method: 'get',
       url: '/admin/roles',
+    })
+  },
+
+  createRole(data: RolePayload) {
+    return request<{ id: number }>({
+      method: 'post',
+      url: '/admin/roles',
+      data,
+    })
+  },
+
+  updateRole(roleId: number, data: RolePayload) {
+    return request<void>({
+      method: 'put',
+      url: `/admin/roles/${roleId}`,
+      data,
+    })
+  },
+
+  deleteRole(roleId: number) {
+    return request<void>({
+      method: 'delete',
+      url: `/admin/roles/${roleId}`,
+    })
+  },
+
+  permissions() {
+    return request<PermissionOption[]>({
+      method: 'get',
+      url: '/admin/permissions',
+    })
+  },
+
+  rolePermissions(roleId: number) {
+    return request<number[]>({
+      method: 'get',
+      url: `/admin/roles/${roleId}/permissions`,
+    })
+  },
+
+  updateRolePermissions(roleId: number, permissionIds: number[]) {
+    return request<void>({
+      method: 'put',
+      url: `/admin/roles/${roleId}/permissions`,
+      data: { permissionIds },
+    })
+  },
+
+  downloadImportTemplate() {
+    return downloadAuthenticated(
+      '/admin/users/import-template',
+      '用户批量导入模板.xlsx',
+    )
+  },
+
+  importUsers(file: File) {
+    const formData = new FormData()
+    formData.append('file', file)
+    return request<UserImportResult>({
+      method: 'post',
+      url: '/admin/users/import',
+      data: formData,
+      headers: { 'Content-Type': 'multipart/form-data' },
     })
   },
 

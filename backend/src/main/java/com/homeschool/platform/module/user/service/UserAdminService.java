@@ -6,6 +6,9 @@ import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.homeschool.platform.common.api.PageResponse;
 import com.homeschool.platform.common.constant.RoleCodes;
 import com.homeschool.platform.common.exception.BusinessException;
+import com.homeschool.platform.common.validation.PasswordPolicy;
+import com.homeschool.platform.module.auth.dto.RegisterRequest;
+import com.homeschool.platform.module.auth.service.RefreshTokenService;
 import com.homeschool.platform.module.organization.entity.Parent;
 import com.homeschool.platform.module.organization.entity.Student;
 import com.homeschool.platform.module.organization.entity.Teacher;
@@ -31,9 +34,17 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 
 import java.util.List;
+import java.util.regex.Pattern;
 
 @Service
 public class UserAdminService {
+
+    private static final Pattern PHONE_PATTERN = Pattern.compile("^1[3-9]\\d{9}$");
+    private static final List<String> BUILT_IN_ROLES = List.of(
+            RoleCodes.ADMIN,
+            RoleCodes.TEACHER,
+            RoleCodes.STUDENT,
+            RoleCodes.PARENT);
 
     private final SysUserMapper userMapper;
     private final SysRoleMapper roleMapper;
@@ -43,6 +54,7 @@ public class UserAdminService {
     private final StudentMapper studentMapper;
     private final ParentMapper parentMapper;
     private final PasswordEncoder passwordEncoder;
+    private final RefreshTokenService refreshTokenService;
 
     public UserAdminService(
             SysUserMapper userMapper,
@@ -52,7 +64,8 @@ public class UserAdminService {
             TeacherMapper teacherMapper,
             StudentMapper studentMapper,
             ParentMapper parentMapper,
-            PasswordEncoder passwordEncoder) {
+            PasswordEncoder passwordEncoder,
+            RefreshTokenService refreshTokenService) {
         this.userMapper = userMapper;
         this.roleMapper = roleMapper;
         this.userRoleMapper = userRoleMapper;
@@ -61,19 +74,11 @@ public class UserAdminService {
         this.studentMapper = studentMapper;
         this.parentMapper = parentMapper;
         this.passwordEncoder = passwordEncoder;
+        this.refreshTokenService = refreshTokenService;
     }
 
     public PageResponse<UserAdminVO> page(UserQuery query) {
         validateStatus(query.getStatus());
-        if (StringUtils.hasText(query.getRoleCode())
-                && !List.of(
-                        RoleCodes.ADMIN,
-                        RoleCodes.TEACHER,
-                        RoleCodes.STUDENT,
-                        RoleCodes.PARENT)
-                .contains(query.getRoleCode())) {
-            throw new BusinessException("角色筛选值不正确");
-        }
         query.setKeyword(trimToNull(query.getKeyword()));
         Page<UserAdminVO> page = new Page<>(
                 query.normalizedPage(),
@@ -85,19 +90,55 @@ public class UserAdminService {
     public List<RoleOptionVO> roles() {
         return roleMapper.selectList(
                         Wrappers.<SysRole>lambdaQuery()
-                                .eq(SysRole::getStatus, "ENABLED")
                                 .orderByAsc(SysRole::getId))
                 .stream()
                 .map(role -> new RoleOptionVO(
                         role.getId(),
                         role.getRoleCode(),
                         role.getRoleName(),
-                        role.getDescription()))
+                        role.getDescription(),
+                        role.getBaseRoleCode(),
+                        role.getStatus(),
+                        BUILT_IN_ROLES.contains(role.getRoleCode())))
                 .toList();
     }
 
     @Transactional
     public Long create(CreateUserRequest request, Long operatorId) {
+        return createInternal(request, operatorId, true);
+    }
+
+    @Transactional
+    public Long register(RegisterRequest request) {
+        if (!request.password().equals(request.confirmPassword())) {
+            throw new BusinessException("两次输入的密码不一致");
+        }
+        PasswordPolicy.validate(request.password());
+        CreateUserRequest createRequest = new CreateUserRequest(
+                request.username(),
+                request.password(),
+                request.realName(),
+                request.phone(),
+                request.email(),
+                request.roleCode(),
+                request.identifier(),
+                request.gender(),
+                null,
+                null,
+                null,
+                request.birthDate(),
+                request.enrollmentDate(),
+                null,
+                null);
+        return createInternal(createRequest, null, false);
+    }
+
+    private Long createInternal(
+            CreateUserRequest request,
+            Long operatorId,
+            boolean forcePasswordChange) {
+        PasswordPolicy.validate(request.password());
+        validatePhone(request.phone());
         String username = request.username().trim();
         if (userMapper.selectCount(
                 Wrappers.<SysUser>lambdaQuery().eq(SysUser::getUsername, username)) > 0) {
@@ -111,7 +152,10 @@ public class UserAdminService {
         if (role == null) {
             throw new BusinessException("角色不存在或已停用");
         }
-        validateProfileRequest(request);
+        String baseRoleCode = StringUtils.hasText(role.getBaseRoleCode())
+                ? role.getBaseRoleCode()
+                : role.getRoleCode();
+        validateProfileRequest(request, baseRoleCode);
 
         SysUser user = new SysUser();
         user.setUsername(username);
@@ -121,6 +165,7 @@ public class UserAdminService {
         user.setEmail(trimToNull(request.email()));
         user.setStatus("ENABLED");
         user.setTokenVersion(0);
+        user.setMustChangePassword(forcePasswordChange ? 1 : 0);
         userMapper.insert(user);
 
         SysUserRole userRole = new SysUserRole();
@@ -129,7 +174,7 @@ public class UserAdminService {
         userRole.setCreatedBy(operatorId);
         userRoleMapper.insert(userRole);
 
-        switch (request.roleCode()) {
+        switch (baseRoleCode) {
             case RoleCodes.TEACHER -> insertTeacher(user.getId(), request);
             case RoleCodes.STUDENT -> insertStudent(user.getId(), request);
             case RoleCodes.PARENT -> insertParent(user.getId(), request);
@@ -171,22 +216,30 @@ public class UserAdminService {
             user.setTokenVersion(user.getTokenVersion() + 1);
         }
         userMapper.updateById(user);
+        if ("DISABLED".equals(status)) {
+            refreshTokenService.revokeAll(userId);
+        } else {
+            userMapper.resetLoginFailures(userId);
+        }
     }
 
     @Transactional
     public void resetPassword(Long userId, ResetPasswordRequest request) {
+        PasswordPolicy.validate(request.newPassword());
         SysUser user = requireUser(userId);
         user.setPasswordHash(passwordEncoder.encode(request.newPassword()));
         user.setTokenVersion(user.getTokenVersion() + 1);
+        user.setMustChangePassword(1);
         userMapper.updateById(user);
+        refreshTokenService.revokeAll(userId);
     }
 
-    private void validateProfileRequest(CreateUserRequest request) {
-        if (RoleCodes.TEACHER.equals(request.roleCode())
+    private void validateProfileRequest(CreateUserRequest request, String baseRoleCode) {
+        if (RoleCodes.TEACHER.equals(baseRoleCode)
                 && !StringUtils.hasText(request.identifier())) {
             throw new BusinessException("教师工号不能为空");
         }
-        if (RoleCodes.STUDENT.equals(request.roleCode())
+        if (RoleCodes.STUDENT.equals(baseRoleCode)
                 && !StringUtils.hasText(request.identifier())) {
             throw new BusinessException("学生学号不能为空");
         }
@@ -244,6 +297,13 @@ public class UserAdminService {
 
     private String trimToNull(String value) {
         return StringUtils.hasText(value) ? value.trim() : null;
+    }
+
+    private void validatePhone(String phone) {
+        String normalized = trimToNull(phone);
+        if (normalized != null && !PHONE_PATTERN.matcher(normalized).matches()) {
+            throw new BusinessException("手机号格式不正确");
+        }
     }
 }
 

@@ -42,8 +42,14 @@ const statusMap: Record<
 > = {
   UNSUBMITTED: { label: '未提交', type: 'info' },
   SUBMITTED: { label: '已提交', type: 'success' },
+  LATE: { label: '迟交', type: 'warning' },
   GRADED: { label: '已批改', type: 'primary' },
   RETURNED: { label: '已退回', type: 'danger' },
+}
+const assignmentTypeMap: Record<string, string> = {
+  WRITTEN: '书面作业',
+  ORAL: '口头作业',
+  PRACTICAL: '实践作业',
 }
 
 const canSubmit = computed(() => {
@@ -54,7 +60,10 @@ const canSubmit = computed(() => {
   if (row.submissionStatus === 'GRADED') {
     return false
   }
-  return row.submissionStatus === 'RETURNED' || new Date(row.deadline).getTime() > Date.now()
+  return (
+    row.submissionStatus === 'RETURNED' ||
+    Date.now() <= lateDeadline(row).getTime()
+  )
 })
 
 async function loadOptions() {
@@ -200,6 +209,45 @@ function isOverdue(value: string) {
   return new Date(value).getTime() <= Date.now()
 }
 
+function lateDeadline(row: AssignmentRow) {
+  return new Date(
+    new Date(row.deadline).getTime() + (row.lateSubmitHours || 0) * 60 * 60 * 1000,
+  )
+}
+
+function plainText(value?: string) {
+  if (!value) {
+    return ''
+  }
+  const document = new DOMParser().parseFromString(value, 'text/html')
+  return (document.body.textContent || '').replace(/\s+/g, ' ').trim()
+}
+
+function richHtml(value?: string) {
+  if (!value) {
+    return ''
+  }
+  if (/<[a-z][\s\S]*>/i.test(value)) {
+    return value
+  }
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/\r?\n/g, '<br>')
+}
+
+function submitActionLabel(row?: AssignmentRow) {
+  if (row?.submissionStatus === 'RETURNED') {
+    return '重新提交'
+  }
+  if (['SUBMITTED', 'LATE'].includes(row?.submissionStatus || '')) {
+    return '修改提交'
+  }
+  return '提交作业'
+}
+
 onMounted(async () => {
   await loadOptions()
   await loadData()
@@ -262,12 +310,16 @@ onMounted(async () => {
           <div class="assignment-main">
             <div class="assignment-meta">
               <span>{{ assignment.teacherName }}</span>
+              <span>{{ assignmentTypeMap[assignment.assignmentType] || '书面作业' }}</span>
               <span :class="{ overdue: isOverdue(assignment.deadline) }">
                 截止 {{ formatDate(assignment.deadline) }}
               </span>
+              <span v-if="assignment.lateSubmitHours > 0">
+                迟交宽限至 {{ formatDate(lateDeadline(assignment).toISOString()) }}
+              </span>
             </div>
             <h3>{{ assignment.title }}</h3>
-            <p>{{ assignment.content }}</p>
+            <p>{{ plainText(assignment.content) }}</p>
           </div>
           <div class="assignment-status">
             <ElTag
@@ -305,6 +357,10 @@ onMounted(async () => {
             <h2>{{ selected.title }}</h2>
             <p>
               {{ selected.teacherName }} · 截止 {{ formatDate(selected.deadline) }}
+              · {{ assignmentTypeMap[selected.assignmentType] || '书面作业' }}
+              <template v-if="selected.lateSubmitHours > 0">
+                · 迟交宽限至 {{ formatDate(lateDeadline(selected).toISOString()) }}
+              </template>
             </p>
           </div>
           <ElTag
@@ -317,7 +373,7 @@ onMounted(async () => {
 
         <section class="detail-section">
           <h3>作业要求</h3>
-          <div class="pre-wrap">{{ selected.content }}</div>
+          <div class="rich-content" v-html="richHtml(selected.content)" />
           <div v-if="selected.attachments?.length" class="attachment-list">
             <button
               v-for="attachment in selected.attachments"
@@ -372,7 +428,7 @@ onMounted(async () => {
 
         <div v-if="canSubmit" class="drawer-actions">
           <ElButton type="primary" @click="openSubmit">
-            {{ selected.submissionStatus === 'RETURNED' ? '重新提交' : selected.submissionStatus === 'SUBMITTED' ? '修改提交' : '提交作业' }}
+            {{ submitActionLabel(selected) }}
           </ElButton>
         </div>
       </template>
@@ -553,6 +609,37 @@ onMounted(async () => {
   line-height: 1.95;
   white-space: pre-wrap;
   word-break: break-word;
+}
+
+.rich-content {
+  color: #3c4d66;
+  font-size: 14px;
+  line-height: 1.95;
+  word-break: break-word;
+}
+
+.rich-content :deep(h1),
+.rich-content :deep(h2),
+.rich-content :deep(h3) {
+  margin: 0.9em 0 0.45em;
+  color: #263b59;
+  line-height: 1.45;
+}
+
+.rich-content :deep(p) {
+  margin: 0.55em 0;
+}
+
+.rich-content :deep(blockquote) {
+  margin: 0.8em 0;
+  padding: 9px 14px;
+  border-left: 3px solid #68a7ce;
+  color: #5d7388;
+  background: #eff8fc;
+}
+
+.rich-content :deep(img) {
+  max-width: 100%;
 }
 
 .attachment-list {

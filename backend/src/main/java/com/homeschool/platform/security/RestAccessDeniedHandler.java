@@ -1,6 +1,7 @@
 package com.homeschool.platform.security;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.homeschool.platform.common.api.ApiErrorCodes;
 import com.homeschool.platform.common.api.ApiResponse;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
@@ -31,7 +32,9 @@ public class RestAccessDeniedHandler implements AccessDeniedHandler {
         response.setContentType(MediaType.APPLICATION_JSON_VALUE);
         objectMapper.writeValue(
                 response.getWriter(),
-                ApiResponse.failure(403, "没有权限执行该操作"));
+                ApiResponse.failure(
+                        ApiErrorCodes.FORBIDDEN,
+                        "没有权限执行该操作"));
     }
 }
 

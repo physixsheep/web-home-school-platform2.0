@@ -5,6 +5,7 @@ import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.homeschool.platform.common.api.PageResponse;
 import com.homeschool.platform.common.constant.RoleCodes;
 import com.homeschool.platform.common.exception.BusinessException;
+import com.homeschool.platform.module.attendance.service.AttendanceService;
 import com.homeschool.platform.module.file.FileAttachmentService;
 import com.homeschool.platform.module.file.entity.FileAttachment;
 import com.homeschool.platform.module.file.mapper.FileAttachmentMapper;
@@ -38,6 +39,7 @@ public class LeaveService {
     private final StudentClassMapper studentClassMapper;
     private final FileAttachmentMapper attachmentMapper;
     private final FileAttachmentService attachmentService;
+    private final AttendanceService attendanceService;
 
     public LeaveService(
             LeaveRequestMapper leaveMapper,
@@ -45,13 +47,15 @@ public class LeaveService {
             LeaveAccessService accessService,
             StudentClassMapper studentClassMapper,
             FileAttachmentMapper attachmentMapper,
-            FileAttachmentService attachmentService) {
+            FileAttachmentService attachmentService,
+            AttendanceService attendanceService) {
         this.leaveMapper = leaveMapper;
         this.queryMapper = queryMapper;
         this.accessService = accessService;
         this.studentClassMapper = studentClassMapper;
         this.attachmentMapper = attachmentMapper;
         this.attachmentService = attachmentService;
+        this.attendanceService = attendanceService;
     }
 
     public PageResponse<LeaveVO> page(LeaveQuery query, UserPrincipal principal) {
@@ -185,6 +189,9 @@ public class LeaveService {
                 leave.getVersion());
         if (updated == 0) {
             throw new BusinessException(409, "请假状态已变化，请刷新后重试");
+        }
+        if ("APPROVED".equals(request.decision())) {
+            attendanceService.syncApprovedLeave(leave, principal.getUserId());
         }
     }
 

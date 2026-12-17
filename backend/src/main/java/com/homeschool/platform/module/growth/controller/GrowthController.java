@@ -27,7 +27,7 @@ import java.util.Map;
 
 @Tag(name = "学生成长档案")
 @RestController
-@RequestMapping("/api/growth-records")
+@RequestMapping("/api/v1/growth-records")
 public class GrowthController {
 
     private final GrowthService growthService;
@@ -38,7 +38,7 @@ public class GrowthController {
 
     @Operation(summary = "查询本人、绑定孩子或全校成长档案")
     @GetMapping
-    @PreAuthorize("hasAnyRole('ADMIN', 'STUDENT', 'PARENT')")
+    @PreAuthorize("hasAuthority('growth:read')")
     public ApiResponse<PageResponse<GrowthVO>> page(
             GrowthQuery query,
             @AuthenticationPrincipal UserPrincipal principal) {
@@ -47,7 +47,7 @@ public class GrowthController {
 
     @Operation(summary = "班主任查询本班成长档案")
     @GetMapping("/manage")
-    @PreAuthorize("hasRole('TEACHER')")
+    @PreAuthorize("hasAuthority('growth:manage')")
     public ApiResponse<PageResponse<GrowthVO>> manage(
             GrowthQuery query,
             @AuthenticationPrincipal UserPrincipal principal) {
@@ -56,7 +56,7 @@ public class GrowthController {
 
     @Operation(summary = "查询班主任可维护学生选项")
     @GetMapping("/options/students")
-    @PreAuthorize("hasAnyRole('ADMIN', 'TEACHER')")
+    @PreAuthorize("hasAuthority('growth:manage')")
     public ApiResponse<List<EntityOptionVO>> studentOptions(
             @AuthenticationPrincipal UserPrincipal principal) {
         return ApiResponse.success(growthService.studentOptions(principal));
@@ -72,7 +72,7 @@ public class GrowthController {
 
     @Operation(summary = "班主任创建成长记录")
     @PostMapping
-    @PreAuthorize("hasRole('TEACHER')")
+    @PreAuthorize("hasAuthority('growth:create')")
     public ApiResponse<Map<String, Long>> create(
             @Valid @RequestBody GrowthSaveRequest request,
             @AuthenticationPrincipal UserPrincipal principal) {
@@ -83,7 +83,7 @@ public class GrowthController {
 
     @Operation(summary = "更新成长记录")
     @PutMapping("/{recordId}")
-    @PreAuthorize("hasAnyRole('ADMIN', 'TEACHER')")
+    @PreAuthorize("hasAuthority('growth:manage')")
     public ApiResponse<Void> update(
             @PathVariable Long recordId,
             @Valid @RequestBody GrowthSaveRequest request,
@@ -94,7 +94,7 @@ public class GrowthController {
 
     @Operation(summary = "删除成长记录")
     @DeleteMapping("/{recordId}")
-    @PreAuthorize("hasAnyRole('ADMIN', 'TEACHER')")
+    @PreAuthorize("hasAuthority('growth:manage')")
     public ApiResponse<Void> delete(
             @PathVariable Long recordId,
             @AuthenticationPrincipal UserPrincipal principal) {

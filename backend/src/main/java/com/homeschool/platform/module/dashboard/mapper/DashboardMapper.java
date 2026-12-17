@@ -92,7 +92,7 @@ public interface DashboardMapper {
             FROM assignment_submission sub
             JOIN assignment a ON a.id = sub.assignment_id AND a.deleted = 0
             WHERE a.teacher_id = #{teacherId}
-              AND sub.status = 'SUBMITTED'
+              AND sub.status IN ('SUBMITTED', 'LATE')
             """)
     long selectTeacherPendingGrading(@Param("teacherId") Long teacherId);
 

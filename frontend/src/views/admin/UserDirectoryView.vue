@@ -1,6 +1,12 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, watch } from 'vue'
-import { ElMessage, ElMessageBox, type FormInstance, type FormRules } from 'element-plus'
+import {
+  ElMessage,
+  ElMessageBox,
+  type FormInstance,
+  type FormRules,
+  type UploadFile,
+} from 'element-plus'
 
 import { adminApi } from '../../api/admin'
 import type { RoleCode } from '../../types/auth'
@@ -8,6 +14,7 @@ import type {
   CreateUserPayload,
   EntityOption,
   RoleOption,
+  UserImportResult,
   UserRow,
 } from '../../types/organization'
 
@@ -48,6 +55,11 @@ const editVisible = ref(false)
 const editFormRef = ref<FormInstance>()
 const resetVisible = ref(false)
 const resetFormRef = ref<FormInstance>()
+const importVisible = ref(false)
+const importing = ref(false)
+const importFile = ref<File>()
+const importFileList = ref<UploadFile[]>([])
+const importResult = ref<UserImportResult | null>(null)
 const currentUser = ref<UserRow | null>(null)
 
 function emptyCreateForm(): CreateUserPayload {
@@ -80,8 +92,16 @@ const resetForm = reactive({
   newPassword: '',
 })
 
-const profileRole = computed<RoleCode>(
-  () => (props.fixedRole || createForm.roleCode) as RoleCode,
+const profileRole = computed(() => props.fixedRole || createForm.roleCode)
+const baseProfileRole = computed<RoleCode>(() => {
+  if (props.fixedRole) {
+    return props.fixedRole
+  }
+  const selected = roles.value.find((item) => item.roleCode === createForm.roleCode)
+  return (selected?.baseRoleCode || createForm.roleCode || 'PARENT') as RoleCode
+})
+const assignableRoles = computed(() =>
+  roles.value.filter((item) => item.status === 'ENABLED'),
 )
 const pageTitle = computed(() =>
   props.fixedRole ? roleNames[props.fixedRole] + '管理' : '用户账号管理',
@@ -93,7 +113,7 @@ const scopeTitle = computed(() =>
   props.fixedRole === 'TEACHER' ? '任教年级' : '所在班级',
 )
 const identifierLabel = computed(() =>
-  profileRole.value === 'TEACHER' ? '教师工号' : '学生学号',
+  baseProfileRole.value === 'TEACHER' ? '教师工号' : '学生学号',
 )
 
 const createRules: FormRules<CreateUserPayload> = {
@@ -103,14 +123,23 @@ const createRules: FormRules<CreateUserPayload> = {
   ],
   password: [
     { required: true, message: '请输入初始密码', trigger: 'blur' },
-    { min: 8, max: 72, message: '密码长度必须为 8 到 72 个字符', trigger: 'blur' },
+    {
+      validator: (_rule, value, callback) => {
+        if (!value || !/^(?=.*[a-z])(?=.*[A-Z])(?=.*\d).{8,72}$/.test(value)) {
+          callback(new Error('密码须为 8-72 位，且包含大小写字母和数字'))
+          return
+        }
+        callback()
+      },
+      trigger: 'blur',
+    },
   ],
   realName: [{ required: true, message: '请输入姓名', trigger: 'blur' }],
   roleCode: [{ required: true, message: '请选择角色', trigger: 'change' }],
   identifier: [
     {
       validator: (_rule, value, callback) => {
-        if (['TEACHER', 'STUDENT'].includes(profileRole.value) && !value) {
+        if (['TEACHER', 'STUDENT'].includes(baseProfileRole.value) && !value) {
           callback(new Error(identifierLabel.value + '不能为空'))
           return
         }
@@ -130,8 +159,60 @@ const editRules: FormRules<typeof editForm> = {
 const resetRules: FormRules<typeof resetForm> = {
   newPassword: [
     { required: true, message: '请输入新密码', trigger: 'blur' },
-    { min: 8, max: 72, message: '密码长度必须为 8 到 72 个字符', trigger: 'blur' },
+    {
+      validator: (_rule, value, callback) => {
+        if (!value || !/^(?=.*[a-z])(?=.*[A-Z])(?=.*\d).{8,72}$/.test(value)) {
+          callback(new Error('密码须为 8-72 位，且包含大小写字母和数字'))
+          return
+        }
+        callback()
+      },
+      trigger: 'blur',
+    },
   ],
+}
+
+async function downloadImportTemplate() {
+  await adminApi.downloadImportTemplate()
+  ElMessage.success('导入模板下载已开始')
+}
+
+function openImport() {
+  importFile.value = undefined
+  importFileList.value = []
+  importResult.value = null
+  importVisible.value = true
+}
+
+function onImportFileChange(file: UploadFile) {
+  importFile.value = file.raw
+  importResult.value = null
+}
+
+function onImportFileRemove() {
+  importFile.value = undefined
+  importResult.value = null
+}
+
+async function submitImport() {
+  if (!importFile.value) {
+    ElMessage.warning('请先选择 .xlsx 或 .csv 导入文件')
+    return
+  }
+  importing.value = true
+  try {
+    importResult.value = await adminApi.importUsers(importFile.value)
+    if (importResult.value.failureCount === 0) {
+      ElMessage.success(`成功导入 ${importResult.value.successCount} 个用户`)
+    } else {
+      ElMessage.warning(
+        `成功 ${importResult.value.successCount} 条，失败 ${importResult.value.failureCount} 条`,
+      )
+    }
+    await loadData()
+  } finally {
+    importing.value = false
+  }
 }
 
 async function loadData() {
@@ -207,6 +288,8 @@ function openCreate() {
   Object.assign(createForm, emptyCreateForm())
   if (props.fixedRole) {
     createForm.roleCode = props.fixedRole
+  } else {
+    createForm.roleCode = assignableRoles.value[0]?.roleCode ?? 'TEACHER'
   }
   createVisible.value = true
 }
@@ -314,7 +397,14 @@ function formatDate(value?: string) {
 }
 
 function roleName(code?: string) {
-  return code ? roleNames[code as RoleCode] ?? code : '未分配角色'
+  if (!code) {
+    return '未分配角色'
+  }
+  return (
+    roles.value.find((item) => item.roleCode === code)?.roleName ??
+    roleNames[code as RoleCode] ??
+    code
+  )
 }
 
 watch(
@@ -340,9 +430,15 @@ onMounted(async () => {
         <h2>{{ pageTitle }}</h2>
         <p>账号状态和人员档案来自数据库，创建时同步建立对应角色档案。</p>
       </div>
-      <ElButton type="primary" @click="openCreate">
-        新增{{ props.fixedRole ? roleNames[props.fixedRole] : '用户' }}
-      </ElButton>
+      <div class="heading-actions">
+        <template v-if="!props.fixedRole">
+          <ElButton @click="downloadImportTemplate">下载导入模板</ElButton>
+          <ElButton @click="openImport">批量导入</ElButton>
+        </template>
+        <ElButton type="primary" @click="openCreate">
+          新增{{ props.fixedRole ? roleNames[props.fixedRole] : '用户' }}
+        </ElButton>
+      </div>
     </header>
 
     <div
@@ -469,7 +565,7 @@ onMounted(async () => {
       </div>
     </div>
 
-    <ElDialog v-model="createVisible" :title="`新增${roleNames[profileRole]}`" width="680px">
+    <ElDialog v-model="createVisible" :title="`新增${roleName(profileRole)}`" width="680px">
       <ElForm ref="createFormRef" :model="createForm" :rules="createRules" label-width="104px">
         <div class="form-grid">
           <ElFormItem label="登录账号" prop="username">
@@ -484,7 +580,7 @@ onMounted(async () => {
           <ElFormItem v-if="!props.fixedRole" label="角色" prop="roleCode">
             <ElSelect v-model="createForm.roleCode" style="width: 100%">
               <ElOption
-                v-for="role in roles"
+                v-for="role in assignableRoles"
                 :key="role.roleCode"
                 :label="role.roleName"
                 :value="role.roleCode"
@@ -497,20 +593,20 @@ onMounted(async () => {
           <ElFormItem label="邮箱" prop="email">
             <ElInput v-model="createForm.email" maxlength="100" />
           </ElFormItem>
-          <ElFormItem v-if="profileRole !== 'ADMIN'" label="性别">
+          <ElFormItem v-if="baseProfileRole !== 'ADMIN'" label="性别">
             <ElSelect v-model="createForm.gender" clearable style="width: 100%">
               <ElOption label="男" value="MALE" />
               <ElOption label="女" value="FEMALE" />
             </ElSelect>
           </ElFormItem>
           <ElFormItem
-            v-if="['TEACHER', 'STUDENT'].includes(profileRole)"
+            v-if="['TEACHER', 'STUDENT'].includes(baseProfileRole)"
             :label="identifierLabel"
             prop="identifier"
           >
             <ElInput v-model="createForm.identifier" maxlength="30" />
           </ElFormItem>
-          <template v-if="profileRole === 'TEACHER'">
+          <template v-if="baseProfileRole === 'TEACHER'">
             <ElFormItem label="职称">
               <ElInput v-model="createForm.title" maxlength="50" />
             </ElFormItem>
@@ -526,7 +622,7 @@ onMounted(async () => {
               />
             </ElFormItem>
           </template>
-          <template v-if="profileRole === 'STUDENT'">
+          <template v-if="baseProfileRole === 'STUDENT'">
             <ElFormItem label="出生日期">
               <ElDatePicker
                 v-model="createForm.birthDate"
@@ -544,7 +640,7 @@ onMounted(async () => {
               />
             </ElFormItem>
           </template>
-          <template v-if="profileRole === 'PARENT'">
+          <template v-if="baseProfileRole === 'PARENT'">
             <ElFormItem label="职业">
               <ElInput v-model="createForm.occupation" maxlength="100" />
             </ElFormItem>
@@ -598,12 +694,112 @@ onMounted(async () => {
         </div>
       </template>
     </ElDialog>
+
+    <ElDialog v-model="importVisible" title="批量导入用户" width="680px">
+      <ElAlert
+        :closable="false"
+        show-icon
+        title="支持 .xlsx 或 .csv。学生、教师账号必须填写工号/学号，角色编码须与系统角色一致。"
+        type="info"
+      />
+      <div class="import-actions">
+        <ElButton @click="downloadImportTemplate">下载 .xlsx 模板</ElButton>
+        <ElUpload
+          v-model:file-list="importFileList"
+          :auto-upload="false"
+          :limit="1"
+          :on-change="onImportFileChange"
+          :on-remove="onImportFileRemove"
+          accept=".xlsx,.csv"
+          drag
+        >
+          <div class="upload-copy">
+            将文件拖到此处，或<em>点击选择文件</em>
+          </div>
+          <template #tip>
+            <div class="muted-text">单个文件不超过 5MB，单次最多 1000 条</div>
+          </template>
+        </ElUpload>
+      </div>
+
+      <div v-if="importResult" class="import-result">
+        <div class="import-summary">
+          <span>总行数：<strong>{{ importResult.totalRows }}</strong></span>
+          <span class="success">成功：<strong>{{ importResult.successCount }}</strong></span>
+          <span class="failure">失败：<strong>{{ importResult.failureCount }}</strong></span>
+        </div>
+        <ElTable
+          v-if="importResult.errors.length"
+          :data="importResult.errors"
+          max-height="220"
+          size="small"
+        >
+          <ElTableColumn prop="rowNumber" label="Excel行号" width="100" />
+          <ElTableColumn prop="message" label="失败原因" />
+        </ElTable>
+      </div>
+
+      <template #footer>
+        <div class="dialog-footer">
+          <ElButton @click="importVisible = false">关闭</ElButton>
+          <ElButton :loading="importing" type="primary" @click="submitImport">
+            开始导入
+          </ElButton>
+        </div>
+      </template>
+    </ElDialog>
   </section>
 </template>
 
 <style scoped>
 .directory-content {
   min-width: 0;
+}
+
+.heading-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.import-actions {
+  display: grid;
+  gap: 14px;
+  margin-top: 18px;
+}
+
+.upload-copy {
+  margin-top: 24px;
+  color: #66758b;
+}
+
+.upload-copy em {
+  color: var(--app-primary-dark);
+  font-style: normal;
+  font-weight: 700;
+}
+
+.import-result {
+  margin-top: 18px;
+  padding: 14px;
+  border: 1px solid var(--app-border);
+  border-radius: 10px;
+  background: #f7fbfe;
+}
+
+.import-summary {
+  display: flex;
+  gap: 22px;
+  margin-bottom: 12px;
+}
+
+.import-summary .success {
+  color: #2e9e5b;
+}
+
+.import-summary .failure {
+  color: #c45656;
 }
 
 .directory-content.with-scope-tabs {

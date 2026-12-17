@@ -31,6 +31,7 @@ const roleNames: Record<RoleCode, string> = {
 }
 
 const isAdministrator = computed(() => auth.primaryRole === 'ADMIN')
+const mustChangePassword = computed(() => auth.user?.mustChangePassword ?? false)
 
 function emptyProfileForm() {
   return {
@@ -73,6 +74,10 @@ const passwordRules: FormRules<typeof passwordForm> = {
     },
     {
       validator: (_rule, value, callback) => {
+        if (value && !/^(?=.*[a-z])(?=.*[A-Z])(?=.*\d).{8,72}$/.test(value)) {
+          callback(new Error('密码须为 8-72 位，且包含大小写字母和数字'))
+          return
+        }
         if (value && value === passwordForm.currentPassword) {
           callback(new Error('新密码不能与当前密码相同'))
           return
@@ -207,7 +212,11 @@ async function saveProfile() {
   }
 }
 
-onMounted(loadProfile)
+onMounted(() => {
+  if (!mustChangePassword.value) {
+    void loadProfile()
+  }
+})
 </script>
 
 <template>
@@ -221,8 +230,20 @@ onMounted(loadProfile)
       <div class="settings-mark">⚙</div>
     </section>
 
-    <section class="settings-grid">
-      <article v-loading="profileLoading" class="settings-card account-card">
+    <ElAlert
+      v-if="mustChangePassword"
+      title="首次登录必须先修改初始密码，修改完成后请使用新密码重新登录。"
+      :closable="false"
+      show-icon
+      type="warning"
+    />
+
+    <section class="settings-grid" :class="{ 'single-card': mustChangePassword }">
+      <article
+        v-if="!mustChangePassword"
+        v-loading="profileLoading"
+        class="settings-card account-card"
+      >
         <div class="card-heading">
           <div>
             <p>{{ isAdministrator ? 'ACCOUNT' : 'PROFILE' }}</p>
@@ -358,7 +379,9 @@ onMounted(loadProfile)
         </div>
 
         <ElAlert
-          title="密码修改成功后，当前账号已签发的 Token 将全部失效。"
+          :title="mustChangePassword
+            ? '请设置新密码。修改成功后将返回登录页，请使用新密码重新登录。'
+            : '密码修改成功后，当前账号已签发的 Token 将全部失效。'"
           :closable="false"
           show-icon
           type="info"
@@ -489,6 +512,11 @@ onMounted(loadProfile)
   display: grid;
   grid-template-columns: minmax(420px, 1fr) minmax(390px, 0.9fr);
   gap: 20px;
+}
+
+.settings-grid.single-card {
+  grid-template-columns: minmax(0, 760px);
+  justify-content: center;
 }
 
 .settings-card,

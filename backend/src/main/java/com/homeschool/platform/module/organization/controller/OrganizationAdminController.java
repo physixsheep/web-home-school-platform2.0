@@ -30,8 +30,8 @@ import java.util.Map;
 
 @Tag(name = "管理员-年级与班级")
 @RestController
-@RequestMapping("/api/admin")
-@PreAuthorize("hasRole('ADMIN')")
+@RequestMapping("/api/v1/admin")
+@PreAuthorize("hasAuthority('org:manage')")
 public class OrganizationAdminController {
 
     private final GradeService gradeService;

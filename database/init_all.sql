@@ -17,4 +17,11 @@ SOURCE database/15_operation_log_schema.sql;
 SOURCE database/16_statistics_demo_data.sql;
 SOURCE database/17_class_name_numeric.sql;
 SOURCE database/19_demo_midterm_scores.sql;
+SOURCE database/20_security_rbac.sql;
+SOURCE database/21_user_role_registration.sql;
+SOURCE database/22_notice_enhancements.sql;
+SOURCE database/23_assignment_enhancements.sql;
+SOURCE database/24_score_enhancements.sql;
+SOURCE database/25_attendance_schema.sql;
+SOURCE database/26_backup_schema.sql;
 

@@ -2,8 +2,13 @@ import { computed, ref } from 'vue'
 import { defineStore } from 'pinia'
 
 import { authApi } from '../api/auth'
-import { TOKEN_KEY } from '../api/http'
-import type { CurrentUser, LoginPayload, RoleCode } from '../types/auth'
+import { REFRESH_TOKEN_KEY, TOKEN_KEY } from '../api/http'
+import type {
+  CurrentUser,
+  LoginPayload,
+  LoginResult,
+  RoleCode,
+} from '../types/auth'
 
 const roleHomes: Record<RoleCode, string> = {
   ADMIN: '/admin/home',
@@ -14,32 +19,48 @@ const roleHomes: Record<RoleCode, string> = {
 
 export const useAuthStore = defineStore('auth', () => {
   const token = ref(localStorage.getItem(TOKEN_KEY) ?? '')
+  const refreshToken = ref(localStorage.getItem(REFRESH_TOKEN_KEY) ?? '')
   const user = ref<CurrentUser | null>(null)
   const loading = ref(false)
 
   const isAuthenticated = computed(() => Boolean(token.value))
   const primaryRole = computed<RoleCode | null>(() => user.value?.roles[0] ?? null)
-  const roleHome = computed(() =>
-    primaryRole.value ? roleHomes[primaryRole.value] : '/login',
-  )
+  const roleHome = computed(() => {
+    if (!primaryRole.value) {
+      return '/login'
+    }
+    if (user.value?.mustChangePassword) {
+      return '/settings'
+    }
+    const menuPaths = (user.value?.menus ?? []).map((item) => item.path)
+    const preferred = roleHomes[primaryRole.value]
+    if (menuPaths.includes(preferred)) {
+      return preferred
+    }
+    return menuPaths[0] ?? '/settings'
+  })
 
-  function setSession(nextToken: string, nextUser: CurrentUser) {
-    token.value = nextToken
-    user.value = nextUser
-    localStorage.setItem(TOKEN_KEY, nextToken)
+  function setSession(result: LoginResult) {
+    token.value = result.token
+    refreshToken.value = result.refreshToken
+    user.value = result.user
+    localStorage.setItem(TOKEN_KEY, result.token)
+    localStorage.setItem(REFRESH_TOKEN_KEY, result.refreshToken)
   }
 
   function clearSession() {
     token.value = ''
+    refreshToken.value = ''
     user.value = null
     localStorage.removeItem(TOKEN_KEY)
+    localStorage.removeItem(REFRESH_TOKEN_KEY)
   }
 
   async function login(payload: LoginPayload) {
     loading.value = true
     try {
       const result = await authApi.login(payload)
-      setSession(result.token, result.user)
+      setSession(result)
       return result
     } finally {
       loading.value = false
@@ -66,8 +87,26 @@ export const useAuthStore = defineStore('auth', () => {
     }
   }
 
+  function hasPermission(permission: string) {
+    return user.value?.permissions.includes(permission) ?? false
+  }
+
+  function hasMenu(path: string) {
+    return user.value?.menus.some((item) => item.path === path) ?? false
+  }
+
+  if (typeof window !== 'undefined') {
+    window.addEventListener('auth:session-refreshed', (event) => {
+      const result = (event as CustomEvent<LoginResult>).detail
+      if (result?.token && result.refreshToken) {
+        setSession(result)
+      }
+    })
+  }
+
   return {
     token,
+    refreshToken,
     user,
     loading,
     isAuthenticated,
@@ -77,6 +116,8 @@ export const useAuthStore = defineStore('auth', () => {
     loadCurrentUser,
     logout,
     clearSession,
+    hasPermission,
+    hasMenu,
   }
 })
 

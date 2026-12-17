@@ -3,7 +3,11 @@ package com.homeschool.platform.module.auth.controller;
 import com.homeschool.platform.common.api.ApiResponse;
 import com.homeschool.platform.module.auth.dto.ChangePasswordRequest;
 import com.homeschool.platform.module.auth.dto.LoginRequest;
+import com.homeschool.platform.module.auth.dto.LogoutRequest;
+import com.homeschool.platform.module.auth.dto.RefreshTokenRequest;
+import com.homeschool.platform.module.auth.dto.RegisterRequest;
 import com.homeschool.platform.module.auth.service.AuthService;
+import com.homeschool.platform.module.user.service.UserAdminService;
 import com.homeschool.platform.module.auth.vo.CurrentUserResponse;
 import com.homeschool.platform.module.auth.vo.LoginResponse;
 import com.homeschool.platform.security.UserPrincipal;
@@ -20,13 +24,25 @@ import org.springframework.web.bind.annotation.RestController;
 
 @Tag(name = "身份认证")
 @RestController
-@RequestMapping("/api/auth")
+@RequestMapping("/api/v1/auth")
 public class AuthController {
 
     private final AuthService authService;
+    private final UserAdminService userAdminService;
 
-    public AuthController(AuthService authService) {
+    public AuthController(
+            AuthService authService,
+            UserAdminService userAdminService) {
         this.authService = authService;
+        this.userAdminService = userAdminService;
+    }
+
+    @Operation(summary = "学生或家长自助注册")
+    @PostMapping("/register")
+    public ApiResponse<java.util.Map<String, Long>> register(
+            @Valid @RequestBody RegisterRequest request) {
+        return ApiResponse.success(
+                java.util.Map.of("id", userAdminService.register(request)));
     }
 
     @Operation(summary = "账号登录")
@@ -35,10 +51,19 @@ public class AuthController {
         return ApiResponse.success(authService.login(request));
     }
 
+    @Operation(summary = "刷新访问令牌并轮换刷新令牌")
+    @PostMapping("/refresh")
+    public ApiResponse<LoginResponse> refresh(
+            @Valid @RequestBody RefreshTokenRequest request) {
+        return ApiResponse.success(authService.refresh(request));
+    }
+
     @Operation(summary = "退出登录并使当前账号已签发 Token 失效")
     @PostMapping("/logout")
-    public ApiResponse<Void> logout(@AuthenticationPrincipal UserPrincipal principal) {
-        authService.logout(principal);
+    public ApiResponse<Void> logout(
+            @AuthenticationPrincipal UserPrincipal principal,
+            @RequestBody(required = false) LogoutRequest request) {
+        authService.logout(principal, request);
         return ApiResponse.success();
     }
 

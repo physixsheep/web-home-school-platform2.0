@@ -14,21 +14,51 @@ const selectedStudentId = ref<number>()
 const report = ref<ScoreReport | null>(null)
 const loading = ref(false)
 const selectedYear = ref('')
+const selectedTerm = ref('')
+const selectedSubjectId = ref<number>()
 
 const academicYears = computed(() => {
   const years = new Set(report.value?.items.map((item) => item.academicYear) ?? [])
   return [...years].sort().reverse()
 })
 
+const terms = computed(() =>
+  [
+    ...new Set(
+      (report.value?.items ?? [])
+        .filter((item) => !selectedYear.value || item.academicYear === selectedYear.value)
+        .map((item) => item.term),
+    ),
+  ],
+)
+
+const subjects = computed(() => {
+  const options = new Map<number, string>()
+  for (const item of report.value?.items ?? []) {
+    if (
+      (!selectedYear.value || item.academicYear === selectedYear.value) &&
+      (!selectedTerm.value || item.term === selectedTerm.value)
+    ) {
+      options.set(item.subjectId, item.subjectName)
+    }
+  }
+  return [...options.entries()].map(([id, label]) => ({ id, label }))
+})
+
 const filteredItems = computed(() =>
   (report.value?.items ?? []).filter(
-    (item) => !selectedYear.value || item.academicYear === selectedYear.value,
+    (item) =>
+      (!selectedYear.value || item.academicYear === selectedYear.value) &&
+      (!selectedTerm.value || item.term === selectedTerm.value) &&
+      (!selectedSubjectId.value || item.subjectId === selectedSubjectId.value),
   ),
 )
 
 const filteredTrends = computed(() =>
   (report.value?.trends ?? []).filter(
-    (item) => !selectedYear.value || item.academicYear === selectedYear.value,
+    (item) =>
+      (!selectedYear.value || item.academicYear === selectedYear.value) &&
+      (!selectedTerm.value || item.term === selectedTerm.value),
   ),
 )
 
@@ -40,8 +70,14 @@ const latestItems = computed(() => {
 })
 
 const latestTrend = computed(() => filteredTrends.value[filteredTrends.value.length - 1])
+const latestExamAllItems = computed(() => {
+  const first = filteredItems.value[0]
+  return first
+    ? (report.value?.items ?? []).filter((item) => item.examId === first.examId)
+    : []
+})
 const latestFullScore = computed(() =>
-  latestItems.value.reduce((sum, item) => sum + Number(item.fullScore), 0),
+  latestExamAllItems.value.reduce((sum, item) => sum + Number(item.fullScore), 0),
 )
 const latestPercentage = computed(() => {
   if (!latestTrend.value || latestFullScore.value <= 0) {
@@ -64,7 +100,9 @@ const examGroups = computed(() => {
   for (const item of filteredItems.value) {
     groups.get(item.examId)?.items.push(item)
   }
-  return [...groups.values()].reverse()
+  return [...groups.values()]
+    .filter((group) => group.items.length > 0)
+    .reverse()
 })
 
 async function loadOptions() {
@@ -89,6 +127,12 @@ async function loadReport() {
     if (!academicYears.value.includes(selectedYear.value)) {
       selectedYear.value = academicYears.value[0] ?? ''
     }
+    if (!terms.value.includes(selectedTerm.value)) {
+      selectedTerm.value = terms.value[0] ?? ''
+    }
+    if (!subjects.value.some((item) => item.id === selectedSubjectId.value)) {
+      selectedSubjectId.value = undefined
+    }
   } finally {
     loading.value = false
   }
@@ -100,6 +144,17 @@ function formatScore(value?: number) {
 
 function formatDate(value: string) {
   return new Date(value).toLocaleDateString('zh-CN')
+}
+
+function onYearChange() {
+  selectedTerm.value = terms.value[0] ?? ''
+  selectedSubjectId.value = undefined
+}
+
+function onTermChange() {
+  if (!subjects.value.some((item) => item.id === selectedSubjectId.value)) {
+    selectedSubjectId.value = undefined
+  }
 }
 
 onMounted(async () => {
@@ -134,12 +189,40 @@ onMounted(async () => {
           v-model="selectedYear"
           placeholder="选择学年"
           style="width: 170px"
+          @change="onYearChange"
         >
           <ElOption
             v-for="year in academicYears"
             :key="year"
             :label="year"
             :value="year"
+          />
+        </ElSelect>
+        <ElSelect
+          v-model="selectedTerm"
+          clearable
+          placeholder="全部学期"
+          style="width: 150px"
+          @change="onTermChange"
+        >
+          <ElOption
+            v-for="term in terms"
+            :key="term"
+            :label="term"
+            :value="term"
+          />
+        </ElSelect>
+        <ElSelect
+          v-model="selectedSubjectId"
+          clearable
+          placeholder="全部课程"
+          style="width: 150px"
+        >
+          <ElOption
+            v-for="subject in subjects"
+            :key="subject.id"
+            :label="subject.label"
+            :value="subject.id"
           />
         </ElSelect>
       </div>
@@ -197,6 +280,10 @@ onMounted(async () => {
               <strong>{{ formatScore(group.trend.totalScore) }}</strong>
               <small>总分</small>
             </div>
+            <div v-if="group.trend.totalRank">
+              <strong>第 {{ group.trend.totalRank }} 名</strong>
+              <small>班级 / {{ group.trend.classSize || '—' }} 人</small>
+            </div>
           </header>
           <ElTable :data="group.items" size="small">
             <ElTableColumn prop="subjectName" label="学科" width="120" />
@@ -207,6 +294,14 @@ onMounted(async () => {
             </ElTableColumn>
             <ElTableColumn label="满分" width="100">
               <template #default="{ row }">{{ row.fullScore }}</template>
+            </ElTableColumn>
+            <ElTableColumn label="班级排名" width="130">
+              <template #default="{ row }">
+                <span v-if="row.classRank">
+                  第 {{ row.classRank }} 名 / {{ row.classSize || '—' }} 人
+                </span>
+                <span v-else>—</span>
+              </template>
             </ElTableColumn>
             <ElTableColumn prop="className" label="班级" min-width="120" />
             <ElTableColumn prop="remark" label="备注" min-width="160">

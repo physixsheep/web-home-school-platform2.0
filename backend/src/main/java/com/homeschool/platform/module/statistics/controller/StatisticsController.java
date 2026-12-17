@@ -12,7 +12,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 @Tag(name = "综合数据统计")
 @RestController
-@RequestMapping("/api/statistics")
+@RequestMapping("/api/v1/statistics")
 public class StatisticsController {
 
     private final StatisticsService statisticsService;
@@ -23,7 +23,7 @@ public class StatisticsController {
 
     @Operation(summary = "管理员综合统计与可视化数据")
     @GetMapping("/overview")
-    @PreAuthorize("hasRole('ADMIN')")
+    @PreAuthorize("hasAuthority('statistics:read')")
     public ApiResponse<StatisticsOverviewVO> overview() {
         return ApiResponse.success(statisticsService.overview());
     }

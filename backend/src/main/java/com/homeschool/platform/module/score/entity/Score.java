@@ -27,5 +27,6 @@ public class Score extends BaseEntity {
     private String remark;
     private Long enteredBy;
     private Long updatedBy;
+    private Integer version;
 }
 

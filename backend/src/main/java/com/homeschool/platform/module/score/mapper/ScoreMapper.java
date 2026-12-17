@@ -23,7 +23,8 @@ public interface ScoreMapper extends BaseMapper<Score> {
                 score = VALUES(score),
                 is_absent = VALUES(is_absent),
                 remark = VALUES(remark),
-                updated_by = #{operatorId}
+                updated_by = #{operatorId},
+                version = version + 1
             """)
     int upsert(
             @Param("examId") Long examId,

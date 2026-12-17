@@ -20,13 +20,16 @@ public class AssignmentVO {
     private String subjectName;
     private String title;
     private String content;
+    private String assignmentType;
     private LocalDateTime deadline;
+    private Integer lateSubmitHours;
     private BigDecimal maxScore;
     private String status;
     private LocalDateTime publishedAt;
     private Long studentCount;
     private Long submittedCount;
     private Long gradedCount;
+    private Long lateCount;
     private Long unsubmittedCount;
     private Long submissionId;
     private Long targetStudentId;

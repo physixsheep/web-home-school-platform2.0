@@ -56,6 +56,15 @@ const router = createRouter({
           },
         },
         {
+          path: 'admin/roles',
+          component: () => import('../views/admin/RoleManagementView.vue'),
+          meta: {
+            requiresAuth: true,
+            roles: ['ADMIN'],
+            homeTitle: '角色权限',
+          },
+        },
+        {
           path: 'admin/teachers',
           component: () => import('../views/admin/UserDirectoryView.vue'),
           props: { fixedRole: 'TEACHER' },
@@ -140,6 +149,15 @@ const router = createRouter({
           },
         },
         {
+          path: 'admin/attendance',
+          component: () => import('../views/attendance/AttendanceManagementView.vue'),
+          meta: {
+            requiresAuth: true,
+            roles: ['ADMIN'],
+            homeTitle: '考勤统计',
+          },
+        },
+        {
           path: 'admin/leaves',
           component: () => import('../views/leave/LeaveManagementView.vue'),
           meta: {
@@ -173,6 +191,15 @@ const router = createRouter({
             requiresAuth: true,
             roles: ['ADMIN'],
             homeTitle: '操作日志',
+          },
+        },
+        {
+          path: 'admin/backups',
+          component: () => import('../views/admin/BackupManagementView.vue'),
+          meta: {
+            requiresAuth: true,
+            roles: ['ADMIN'],
+            homeTitle: '数据备份',
           },
         },
         {
@@ -248,6 +275,15 @@ const router = createRouter({
           },
         },
         {
+          path: 'teacher/attendance',
+          component: () => import('../views/attendance/AttendanceManagementView.vue'),
+          meta: {
+            requiresAuth: true,
+            roles: ['TEACHER'],
+            homeTitle: '考勤管理',
+          },
+        },
+        {
           path: 'teacher/leaves',
           component: () => import('../views/leave/LeaveManagementView.vue'),
           meta: {
@@ -311,6 +347,15 @@ const router = createRouter({
           },
         },
         {
+          path: 'student/attendance',
+          component: () => import('../views/attendance/AttendanceCalendarView.vue'),
+          meta: {
+            requiresAuth: true,
+            roles: ['STUDENT'],
+            homeTitle: '我的考勤',
+          },
+        },
+        {
           path: 'student/leaves',
           component: () => import('../views/leave/LeaveCenterView.vue'),
           meta: {
@@ -371,6 +416,15 @@ const router = createRouter({
             requiresAuth: true,
             roles: ['PARENT'],
             homeTitle: '孩子成绩',
+          },
+        },
+        {
+          path: 'parent/attendance',
+          component: () => import('../views/attendance/AttendanceCalendarView.vue'),
+          meta: {
+            requiresAuth: true,
+            roles: ['PARENT'],
+            homeTitle: '孩子考勤',
           },
         },
         {
@@ -451,8 +505,12 @@ router.beforeEach(async (to) => {
     }
   }
 
-  const requiredRoles = to.meta.roles
-  if (requiredRoles?.length && !requiredRoles.some((role) => auth.user?.roles.includes(role))) {
+  if (auth.user?.mustChangePassword && to.path !== '/settings') {
+    return '/settings'
+  }
+
+  const requiresRoleMenu = Boolean(to.meta.roles?.length)
+  if (requiresRoleMenu && !auth.hasMenu(to.path)) {
     return auth.roleHome
   }
 

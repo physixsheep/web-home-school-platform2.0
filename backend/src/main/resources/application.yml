@@ -48,7 +48,23 @@ app:
   jwt:
     issuer: home-school-platform
     expiration-minutes: ${JWT_EXPIRATION_MINUTES:120}
+    refresh-expiration-days: ${JWT_REFRESH_EXPIRATION_DAYS:7}
     secret: ${JWT_SECRET:ZGV2LW9ubHktY2hhbmdlLW1lLWluLXByb2R1Y3Rpb24tY29kZXgtc2VjcmV0LTIwMjY=}
+  login-policy:
+    max-failures: ${LOGIN_MAX_FAILURES:5}
+    lock-minutes: ${LOGIN_LOCK_MINUTES:30}
+  assignment:
+    reminder-scan-ms: ${ASSIGNMENT_REMINDER_SCAN_MS:300000}
+    reminder-initial-delay-ms: ${ASSIGNMENT_REMINDER_INITIAL_DELAY_MS:60000}
+  attendance:
+    late-threshold: ${ATTENDANCE_LATE_THRESHOLD:3}
+    early-leave-threshold: ${ATTENDANCE_EARLY_LEAVE_THRESHOLD:2}
+    absent-threshold: ${ATTENDANCE_ABSENT_THRESHOLD:1}
+  backup:
+    enabled: ${BACKUP_ENABLED:true}
+    root: ${BACKUP_ROOT:./backups}
+    daily-incremental-cron: ${BACKUP_DAILY_INCREMENTAL_CRON:0 0 3 * * *}
+    weekly-full-cron: ${BACKUP_WEEKLY_FULL_CRON:0 15 3 * * SUN}
   cors:
     allowed-origins:
       - http://localhost:5173

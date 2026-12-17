@@ -1,5 +1,3 @@
-import type { RoleCode } from './auth'
-
 export interface PageResult<T> {
   records: T[]
   total: number
@@ -9,9 +7,31 @@ export interface PageResult<T> {
 
 export interface RoleOption {
   id: number
-  roleCode: RoleCode
+  roleCode: string
   roleName: string
   description: string
+  baseRoleCode: string
+  status: 'ENABLED' | 'DISABLED'
+  builtIn: boolean
+}
+
+export interface RolePayload {
+  roleCode: string
+  roleName: string
+  description?: string
+  baseRoleCode: 'ADMIN' | 'TEACHER' | 'STUDENT' | 'PARENT'
+  status: 'ENABLED' | 'DISABLED'
+}
+
+export interface PermissionOption {
+  id: number
+  parentId?: number
+  permissionCode: string
+  permissionName: string
+  permissionType: 'MENU' | 'ACTION'
+  routePath?: string
+  sortOrder: number
+  status: 'ENABLED' | 'DISABLED'
 }
 
 export interface UserRow {
@@ -22,7 +42,7 @@ export interface UserRow {
   email?: string
   status: 'ENABLED' | 'DISABLED'
   lastLoginAt?: string
-  roleCode: RoleCode
+  roleCode: string
   roleName: string
   identifier?: string
   gender?: string
@@ -33,7 +53,7 @@ export interface UserQuery {
   page: number
   size: number
   keyword?: string
-  roleCode?: RoleCode | ''
+  roleCode?: string
   status?: string
   gradeId?: number
   classId?: number
@@ -45,7 +65,7 @@ export interface CreateUserPayload {
   realName: string
   phone?: string
   email?: string
-  roleCode: RoleCode
+  roleCode: string
   identifier?: string
   gender?: string
   title?: string
@@ -55,6 +75,18 @@ export interface CreateUserPayload {
   enrollmentDate?: string
   occupation?: string
   emergencyContact?: string
+}
+
+export interface ImportError {
+  rowNumber: number
+  message: string
+}
+
+export interface UserImportResult {
+  totalRows: number
+  successCount: number
+  failureCount: number
+  errors: ImportError[]
 }
 
 export interface GradeRow {

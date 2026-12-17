@@ -25,6 +25,10 @@ public interface NoticeQueryMapper {
                    c.class_name,
                    n.title,
                    n.content,
+                   n.notice_type,
+                   n.is_top,
+                   n.expires_at,
+                   n.reminded_at,
                    n.status,
                    n.published_at,
                    n.withdrawn_at,
@@ -45,9 +49,13 @@ public interface NoticeQueryMapper {
             LEFT JOIN school_class c ON c.id = n.class_id AND c.deleted = 0
             WHERE n.deleted = 0
               AND n.status = 'PUBLISHED'
+              AND (n.expires_at IS NULL OR n.expires_at > CURRENT_TIMESTAMP(3))
             <if test="query.keyword != null and query.keyword != ''">
                 AND (n.title LIKE CONCAT('%', #{query.keyword}, '%')
                      OR n.content LIKE CONCAT('%', #{query.keyword}, '%'))
+            </if>
+            <if test="query.noticeType != null and query.noticeType != ''">
+                AND n.notice_type = #{query.noticeType}
             </if>
               AND (
                 #{scope.admin} = TRUE
@@ -64,7 +72,7 @@ public interface NoticeQueryMapper {
                 </if>
                 OR 1 = 0
               )
-            ORDER BY n.published_at DESC, n.id DESC
+            ORDER BY n.is_top DESC, n.published_at DESC, n.id DESC
             </script>
             """)
     IPage<NoticeVO> selectAccessiblePage(
@@ -85,6 +93,10 @@ public interface NoticeQueryMapper {
                    c.class_name,
                    n.title,
                    n.content,
+                   n.notice_type,
+                   n.is_top,
+                   n.expires_at,
+                   n.reminded_at,
                    n.status,
                    n.published_at,
                    n.withdrawn_at,
@@ -111,11 +123,14 @@ public interface NoticeQueryMapper {
             <if test="query.scopeType != null and query.scopeType != ''">
                 AND n.scope_type = #{query.scopeType}
             </if>
+            <if test="query.noticeType != null and query.noticeType != ''">
+                AND n.notice_type = #{query.noticeType}
+            </if>
             <if test="query.keyword != null and query.keyword != ''">
                 AND (n.title LIKE CONCAT('%', #{query.keyword}, '%')
                      OR n.content LIKE CONCAT('%', #{query.keyword}, '%'))
             </if>
-            ORDER BY n.id DESC
+            ORDER BY n.is_top DESC, n.id DESC
             </script>
             """)
     IPage<NoticeVO> selectManagePage(
@@ -135,6 +150,10 @@ public interface NoticeQueryMapper {
                    c.class_name,
                    n.title,
                    n.content,
+                   n.notice_type,
+                   n.is_top,
+                   n.expires_at,
+                   n.reminded_at,
                    n.status,
                    n.published_at,
                    n.withdrawn_at,

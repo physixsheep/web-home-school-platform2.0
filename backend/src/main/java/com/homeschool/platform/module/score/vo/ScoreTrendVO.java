@@ -16,5 +16,7 @@ public class ScoreTrendVO {
     private BigDecimal totalScore;
     private BigDecimal averageScore;
     private Integer subjectCount;
+    private Integer totalRank;
+    private Integer classSize;
 }
 

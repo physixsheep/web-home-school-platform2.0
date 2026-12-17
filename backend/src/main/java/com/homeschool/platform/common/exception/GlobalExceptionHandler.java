@@ -1,5 +1,6 @@
 package com.homeschool.platform.common.exception;
 
+import com.homeschool.platform.common.api.ApiErrorCodes;
 import com.homeschool.platform.common.api.ApiResponse;
 import jakarta.validation.ConstraintViolationException;
 import org.slf4j.Logger;
@@ -29,7 +30,9 @@ public class GlobalExceptionHandler {
             status = HttpStatus.BAD_REQUEST;
         }
         return ResponseEntity.status(status)
-                .body(ApiResponse.failure(exception.getCode(), exception.getMessage()));
+                .body(ApiResponse.failure(
+                        ApiErrorCodes.fromHttpStatus(status.value()),
+                        exception.getMessage()));
     }
 
     @ExceptionHandler(MethodArgumentNotValidException.class)
@@ -40,55 +43,71 @@ public class GlobalExceptionHandler {
                 .distinct()
                 .collect(Collectors.joining("；"));
         return ResponseEntity.badRequest()
-                .body(ApiResponse.failure(400, message.isBlank() ? "请求参数校验失败" : message));
+                .body(ApiResponse.failure(
+                        ApiErrorCodes.VALIDATION_FAILED,
+                        message.isBlank() ? "请求参数校验失败" : message));
     }
 
     @ExceptionHandler(ConstraintViolationException.class)
     public ResponseEntity<ApiResponse<Void>> handleConstraintViolation(
             ConstraintViolationException exception) {
         return ResponseEntity.badRequest()
-                .body(ApiResponse.failure(400, exception.getMessage()));
+                .body(ApiResponse.failure(
+                        ApiErrorCodes.VALIDATION_FAILED,
+                        exception.getMessage()));
     }
 
     @ExceptionHandler(HttpMessageNotReadableException.class)
     public ResponseEntity<ApiResponse<Void>> handleUnreadableRequest(
             HttpMessageNotReadableException exception) {
         return ResponseEntity.badRequest()
-                .body(ApiResponse.failure(400, "请求体格式不正确"));
+                .body(ApiResponse.failure(
+                        ApiErrorCodes.VALIDATION_FAILED,
+                        "请求体格式不正确"));
     }
 
     @ExceptionHandler(DuplicateKeyException.class)
     public ResponseEntity<ApiResponse<Void>> handleDuplicateKey(DuplicateKeyException exception) {
         return ResponseEntity.status(HttpStatus.CONFLICT)
-                .body(ApiResponse.failure(409, "数据已存在，请检查账号、编号或唯一关系"));
+                .body(ApiResponse.failure(
+                        ApiErrorCodes.CONFLICT,
+                        "数据已存在，请检查账号、编号或唯一关系"));
     }
 
     @ExceptionHandler(DataIntegrityViolationException.class)
     public ResponseEntity<ApiResponse<Void>> handleDataIntegrity(
             DataIntegrityViolationException exception) {
         return ResponseEntity.status(HttpStatus.CONFLICT)
-                .body(ApiResponse.failure(409, "数据仍被其他业务引用，不能执行当前操作"));
+                .body(ApiResponse.failure(
+                        ApiErrorCodes.CONFLICT,
+                        "数据仍被其他业务引用，不能执行当前操作"));
     }
 
     @ExceptionHandler(AuthenticationException.class)
     public ResponseEntity<ApiResponse<Void>> handleAuthenticationException(
             AuthenticationException exception) {
         return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
-                .body(ApiResponse.failure(401, "登录状态无效或已过期"));
+                .body(ApiResponse.failure(
+                        ApiErrorCodes.UNAUTHORIZED,
+                        "登录状态无效或已过期"));
     }
 
     @ExceptionHandler(AccessDeniedException.class)
     public ResponseEntity<ApiResponse<Void>> handleAccessDeniedException(
             AccessDeniedException exception) {
         return ResponseEntity.status(HttpStatus.FORBIDDEN)
-                .body(ApiResponse.failure(403, "没有权限执行该操作"));
+                .body(ApiResponse.failure(
+                        ApiErrorCodes.FORBIDDEN,
+                        "没有权限执行该操作"));
     }
 
     @ExceptionHandler(Exception.class)
     public ResponseEntity<ApiResponse<Void>> handleUnexpectedException(Exception exception) {
         log.error("Unhandled server exception", exception);
         return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
-                .body(ApiResponse.failure(500, "系统繁忙，请稍后重试"));
+                .body(ApiResponse.failure(
+                        ApiErrorCodes.INTERNAL_ERROR,
+                        "系统繁忙，请稍后重试"));
     }
 }
 

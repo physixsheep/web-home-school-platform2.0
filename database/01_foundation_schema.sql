@@ -12,6 +12,9 @@ CREATE TABLE IF NOT EXISTS sys_user (
     avatar_file_id BIGINT UNSIGNED NULL COMMENT '头像附件',
     status VARCHAR(20) NOT NULL DEFAULT 'ENABLED' COMMENT 'ENABLED/DISABLED',
     token_version INT UNSIGNED NOT NULL DEFAULT 0 COMMENT 'JWT失效版本',
+    must_change_pwd TINYINT NOT NULL DEFAULT 0 COMMENT '首次登录是否必须改密',
+    failed_login_count INT UNSIGNED NOT NULL DEFAULT 0 COMMENT '连续登录失败次数',
+    locked_until DATETIME(3) NULL COMMENT '账号锁定截止时间',
     last_login_at DATETIME(3) NULL COMMENT '最近登录时间',
     created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
     updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)
@@ -28,6 +31,7 @@ CREATE TABLE IF NOT EXISTS sys_user (
 CREATE TABLE IF NOT EXISTS sys_role (
     id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT COMMENT '主键',
     role_code VARCHAR(30) NOT NULL COMMENT '角色编码',
+    base_role_code VARCHAR(20) NULL COMMENT '基础业务角色',
     role_name VARCHAR(50) NOT NULL COMMENT '角色名称',
     description VARCHAR(255) NULL COMMENT '说明',
     status VARCHAR(20) NOT NULL DEFAULT 'ENABLED' COMMENT '启用状态',
@@ -56,6 +60,63 @@ CREATE TABLE IF NOT EXISTS sys_user_role (
         REFERENCES sys_role (id) ON DELETE RESTRICT ON UPDATE RESTRICT
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci
   COMMENT='用户角色关联';
+
+CREATE TABLE IF NOT EXISTS sys_permission (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT COMMENT '主键',
+    parent_id BIGINT UNSIGNED NULL COMMENT '父级权限',
+    permission_code VARCHAR(100) NOT NULL COMMENT '权限编码',
+    permission_name VARCHAR(100) NOT NULL COMMENT '权限名称',
+    permission_type VARCHAR(20) NOT NULL COMMENT 'MENU/ACTION',
+    route_path VARCHAR(200) NULL COMMENT '菜单路由',
+    sort_order INT NOT NULL DEFAULT 0 COMMENT '展示顺序',
+    status VARCHAR(20) NOT NULL DEFAULT 'ENABLED' COMMENT '启用状态',
+    created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)
+        ON UPDATE CURRENT_TIMESTAMP(3),
+    deleted TINYINT NOT NULL DEFAULT 0 COMMENT '逻辑删除',
+    PRIMARY KEY (id),
+    UNIQUE KEY uk_sys_permission_code (permission_code),
+    KEY idx_sys_permission_parent (parent_id),
+    KEY idx_sys_permission_type_sort (permission_type, sort_order),
+    CONSTRAINT fk_sys_permission_parent FOREIGN KEY (parent_id)
+        REFERENCES sys_permission (id) ON DELETE RESTRICT ON UPDATE RESTRICT,
+    CONSTRAINT chk_sys_permission_type
+        CHECK (permission_type IN ('MENU', 'ACTION')),
+    CONSTRAINT chk_sys_permission_status
+        CHECK (status IN ('ENABLED', 'DISABLED'))
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci
+  COMMENT='系统权限点';
+
+CREATE TABLE IF NOT EXISTS sys_role_permission (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT COMMENT '主键',
+    role_id BIGINT UNSIGNED NOT NULL COMMENT '角色',
+    permission_id BIGINT UNSIGNED NOT NULL COMMENT '权限点',
+    created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    PRIMARY KEY (id),
+    UNIQUE KEY uk_sys_role_permission (role_id, permission_id),
+    KEY idx_sys_role_permission_permission (permission_id),
+    CONSTRAINT fk_sys_role_permission_role FOREIGN KEY (role_id)
+        REFERENCES sys_role (id) ON DELETE RESTRICT ON UPDATE RESTRICT,
+    CONSTRAINT fk_sys_role_permission_permission FOREIGN KEY (permission_id)
+        REFERENCES sys_permission (id) ON DELETE RESTRICT ON UPDATE RESTRICT
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci
+  COMMENT='角色权限关联';
+
+CREATE TABLE IF NOT EXISTS auth_refresh_token (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT COMMENT '主键',
+    user_id BIGINT UNSIGNED NOT NULL COMMENT '用户',
+    token_hash CHAR(64) NOT NULL COMMENT '刷新令牌SHA-256摘要',
+    token_version INT UNSIGNED NOT NULL COMMENT '签发时令牌版本',
+    expires_at DATETIME(3) NOT NULL COMMENT '过期时间',
+    revoked_at DATETIME(3) NULL COMMENT '撤销时间',
+    created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    PRIMARY KEY (id),
+    UNIQUE KEY uk_auth_refresh_token_hash (token_hash),
+    KEY idx_auth_refresh_user_state (user_id, revoked_at, expires_at),
+    CONSTRAINT fk_auth_refresh_user FOREIGN KEY (user_id)
+        REFERENCES sys_user (id) ON DELETE CASCADE ON UPDATE RESTRICT
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci
+  COMMENT='刷新令牌';
 
 CREATE TABLE IF NOT EXISTS grade (
     id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT COMMENT '主键',

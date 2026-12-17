@@ -51,6 +51,7 @@ export interface ScoreEntryRow {
   score?: number
   isAbsent: number
   remark?: string
+  classRank?: number
 }
 
 export interface ExamOption {
@@ -83,6 +84,8 @@ export interface ScoreItem {
   fullScore: number
   isAbsent: number
   remark?: string
+  classRank?: number
+  classSize?: number
 }
 
 export interface ScoreTrend {
@@ -94,6 +97,8 @@ export interface ScoreTrend {
   totalScore: number
   averageScore: number
   subjectCount: number
+  totalRank?: number
+  classSize?: number
 }
 
 export interface ScoreReport {
@@ -105,10 +110,52 @@ export interface ScoreReport {
 }
 
 export interface ScoreStats {
+  classStudentCount: number
   enteredCount: number
   absentCount: number
+  passCount: number
+  excellentCount: number
   averageScore?: number
   highestScore?: number
   lowestScore?: number
+  passRate: number
+  excellentRate: number
+  releaseStatus: 'UNPUBLISHED' | 'PUBLISHED' | 'WITHDRAWN'
+  publishedAt?: string
+  distribution: {
+    range: string
+    count: number
+    percentage: number
+  }[]
+}
+
+export interface ScoreChangeHistory {
+  id: number
+  scoreId: number
+  studentId: number
+  studentName: string
+  studentNo: string
+  revisionNo: number
+  oldScore?: number
+  newScore?: number
+  oldIsAbsent?: number
+  newIsAbsent: number
+  oldRemark?: string
+  newRemark?: string
+  changedBy: string
+  changeReason?: string
+  changedAt: string
+}
+
+export interface ScoreImportResult {
+  imported: boolean
+  totalRows: number
+  successCount: number
+  failureCount: number
+  errors: {
+    rowNumber: number
+    message: string
+  }[]
+  message: string
 }
 

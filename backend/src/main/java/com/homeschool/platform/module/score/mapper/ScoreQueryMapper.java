@@ -5,6 +5,7 @@ import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.homeschool.platform.module.score.dto.ExamQuery;
 import com.homeschool.platform.module.score.vo.ExamOptionVO;
 import com.homeschool.platform.module.score.vo.ExamVO;
+import com.homeschool.platform.module.score.vo.ScoreChangeHistoryVO;
 import com.homeschool.platform.module.score.vo.ScoreEntryRowVO;
 import com.homeschool.platform.module.score.vo.ScoreItemVO;
 import com.homeschool.platform.module.score.vo.ScoreStatsVO;
@@ -14,6 +15,7 @@ import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
 
 import java.util.List;
+import java.math.BigDecimal;
 
 @Mapper
 public interface ScoreQueryMapper {
@@ -75,7 +77,14 @@ public interface ScoreQueryMapper {
                    s.student_no,
                    sc.score,
                    COALESCE(sc.is_absent, 0) AS is_absent,
-                   sc.remark
+                   sc.remark,
+                   CASE
+                     WHEN sc.score IS NULL THEN NULL
+                     ELSE RANK() OVER (
+                       PARTITION BY sc.exam_id, sc.class_id, sc.subject_id
+                       ORDER BY sc.score DESC
+                     )
+                   END AS class_rank
             FROM student_class stc
             JOIN student s ON s.id = stc.student_id AND s.deleted = 0
             JOIN sys_user u ON u.id = s.user_id AND u.deleted = 0
@@ -108,11 +117,36 @@ public interface ScoreQueryMapper {
                    sc.score,
                    sub.default_full_score AS full_score,
                    sc.is_absent,
-                   sc.remark
+                   sc.remark,
+                   ranking.class_rank,
+                   (
+                     SELECT COUNT(*)
+                     FROM score class_score
+                     WHERE class_score.exam_id = sc.exam_id
+                       AND class_score.class_id = sc.class_id
+                       AND class_score.subject_id = sc.subject_id
+                       AND class_score.deleted = 0
+                       AND class_score.is_absent = 0
+                   ) AS class_size
             FROM score sc
             JOIN examination e ON e.id = sc.exam_id AND e.deleted = 0
             JOIN school_class c ON c.id = sc.class_id AND c.deleted = 0
             JOIN subject sub ON sub.id = sc.subject_id AND sub.deleted = 0
+            JOIN score_release score_release_info
+              ON score_release_info.exam_id = sc.exam_id
+             AND score_release_info.class_id = sc.class_id
+             AND score_release_info.subject_id = sc.subject_id
+             AND score_release_info.status = 'PUBLISHED'
+             AND score_release_info.deleted = 0
+            LEFT JOIN (
+                SELECT id,
+                       RANK() OVER (
+                         PARTITION BY exam_id, class_id, subject_id
+                         ORDER BY score DESC
+                       ) AS class_rank
+                FROM score
+                WHERE deleted = 0 AND score IS NOT NULL
+            ) ranking ON ranking.id = sc.id
             WHERE sc.student_id = #{studentId}
               AND sc.deleted = 0
               AND e.status = 'PUBLISHED'
@@ -128,9 +162,48 @@ public interface ScoreQueryMapper {
                    e.term,
                    SUM(sc.score) AS total_score,
                    AVG(sc.score) AS average_score,
-                   COUNT(sc.score) AS subject_count
+                   COUNT(sc.score) AS subject_count,
+                   MAX(overall.total_rank) AS total_rank,
+                   MAX(overall.class_size) AS class_size
             FROM score sc
             JOIN examination e ON e.id = sc.exam_id AND e.deleted = 0
+            JOIN score_release score_release_info
+              ON score_release_info.exam_id = sc.exam_id
+             AND score_release_info.class_id = sc.class_id
+             AND score_release_info.subject_id = sc.subject_id
+             AND score_release_info.status = 'PUBLISHED'
+             AND score_release_info.deleted = 0
+            JOIN (
+                SELECT ranked.exam_id,
+                       ranked.class_id,
+                       ranked.student_id,
+                       ranked.total_rank,
+                       COUNT(*) OVER (
+                         PARTITION BY ranked.exam_id, ranked.class_id
+                       ) AS class_size
+                FROM (
+                    SELECT totals.exam_id,
+                           totals.class_id,
+                           totals.student_id,
+                           RANK() OVER (
+                             PARTITION BY totals.exam_id, totals.class_id
+                             ORDER BY SUM(totals.score) DESC
+                           ) AS total_rank
+                    FROM score totals
+                    JOIN score_release totals_release
+                      ON totals_release.exam_id = totals.exam_id
+                     AND totals_release.class_id = totals.class_id
+                     AND totals_release.subject_id = totals.subject_id
+                     AND totals_release.status = 'PUBLISHED'
+                     AND totals_release.deleted = 0
+                    WHERE totals.deleted = 0
+                      AND totals.score IS NOT NULL
+                    GROUP BY totals.exam_id, totals.class_id, totals.student_id
+                ) ranked
+            ) overall
+              ON overall.exam_id = sc.exam_id
+             AND overall.class_id = sc.class_id
+             AND overall.student_id = sc.student_id
             WHERE sc.student_id = #{studentId}
               AND sc.deleted = 0
               AND e.status = 'PUBLISHED'
@@ -140,19 +213,80 @@ public interface ScoreQueryMapper {
     List<ScoreTrendVO> selectStudentTrends(@Param("studentId") Long studentId);
 
     @Select("""
-            SELECT COUNT(*) AS entered_count,
-                   COALESCE(SUM(CASE WHEN is_absent = 1 THEN 1 ELSE 0 END), 0)
+            SELECT COUNT(sc.id) AS entered_count,
+                   COALESCE(SUM(CASE WHEN sc.is_absent = 1 THEN 1 ELSE 0 END), 0)
                        AS absent_count,
-                   AVG(CASE WHEN is_absent = 0 THEN score END) AS average_score,
-                   MAX(CASE WHEN is_absent = 0 THEN score END) AS highest_score,
-                   MIN(CASE WHEN is_absent = 0 THEN score END) AS lowest_score
+                   COALESCE(SUM(CASE
+                     WHEN sc.is_absent = 0
+                      AND sc.score >= sub.default_full_score * 0.60
+                     THEN 1 ELSE 0
+                   END), 0) AS pass_count,
+                   COALESCE(SUM(CASE
+                     WHEN sc.is_absent = 0
+                      AND sc.score >= sub.default_full_score * 0.85
+                     THEN 1 ELSE 0
+                   END), 0) AS excellent_count,
+                   AVG(CASE WHEN sc.is_absent = 0 THEN sc.score END)
+                       AS average_score,
+                   MAX(CASE WHEN sc.is_absent = 0 THEN sc.score END)
+                       AS highest_score,
+                   MIN(CASE WHEN sc.is_absent = 0 THEN sc.score END)
+                       AS lowest_score
+            FROM score sc
+            JOIN subject sub ON sub.id = sc.subject_id AND sub.deleted = 0
+            WHERE sc.exam_id = #{examId}
+              AND sc.class_id = #{classId}
+              AND sc.subject_id = #{subjectId}
+              AND sc.deleted = 0
+            """)
+    ScoreStatsVO selectClassStatistics(
+            @Param("examId") Long examId,
+            @Param("classId") Long classId,
+            @Param("subjectId") Long subjectId);
+
+    @Select("""
+            SELECT score
             FROM score
             WHERE exam_id = #{examId}
               AND class_id = #{classId}
               AND subject_id = #{subjectId}
               AND deleted = 0
+              AND is_absent = 0
+              AND score IS NOT NULL
             """)
-    ScoreStatsVO selectClassStatistics(
+    List<BigDecimal> selectClassScoreValues(
+            @Param("examId") Long examId,
+            @Param("classId") Long classId,
+            @Param("subjectId") Long subjectId);
+
+    @Select("""
+            SELECT history.id,
+                   history.score_id,
+                   history.student_id,
+                   student.student_no,
+                   user.real_name AS student_name,
+                   history.revision_no,
+                   history.old_score,
+                   history.new_score,
+                   history.old_is_absent,
+                   history.new_is_absent,
+                   history.old_remark,
+                   history.new_remark,
+                   operator.real_name AS changed_by,
+                   history.change_reason,
+                   history.changed_at
+            FROM score_change_history history
+            JOIN score score_record ON score_record.id = history.score_id
+            JOIN student student ON student.id = history.student_id
+            JOIN sys_user user ON user.id = student.user_id
+            JOIN sys_user operator ON operator.id = history.changed_by
+            WHERE history.exam_id = #{examId}
+              AND history.class_id = #{classId}
+              AND history.subject_id = #{subjectId}
+            ORDER BY history.changed_at DESC, history.id DESC
+            LIMIT 200
+            """)
+    List<ScoreChangeHistoryVO> selectChangeHistory(
             @Param("examId") Long examId,
             @Param("classId") Long classId,
             @Param("subjectId") Long subjectId);

@@ -1,10 +1,12 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 
 import { useAuthStore } from '../stores/auth'
 import type { RoleCode } from '../types/auth'
+import type { UserNotification } from '../types/notification'
+import { notificationApi } from '../api/notification'
 
 const route = useRoute()
 const router = useRouter()
@@ -17,95 +19,69 @@ const roleNames: Record<RoleCode, string> = {
   PARENT: '家长',
 }
 
-const homeRouteByRole: Record<RoleCode, string> = {
-  ADMIN: '/admin/home',
-  TEACHER: '/teacher/home',
-  STUDENT: '/student/home',
-  PARENT: '/parent/home',
-}
-
 const currentRole = computed(() => auth.primaryRole)
 const currentRoleName = computed(() =>
   currentRole.value ? roleNames[currentRole.value] : '未分配角色',
 )
-const homePath = computed(() =>
-  currentRole.value ? homeRouteByRole[currentRole.value] : '/login',
-)
 const pageTitle = computed(() => route.meta.homeTitle ?? '工作台')
+const menuItems = computed(() => auth.user?.menus ?? [])
+const unreadCount = ref(0)
+const notificationVisible = ref(false)
+const notificationLoading = ref(false)
+const notifications = ref<UserNotification[]>([])
+const notificationTotal = ref(0)
+const notificationPage = ref(1)
+let notificationTimer: number | undefined
 
-const adminMenu = [
-  { path: '/admin/home', label: '管理员首页' },
-  { path: '/admin/statistics', label: '数据统计中心' },
-  { path: '/admin/users', label: '用户账号' },
-  { path: '/admin/teachers', label: '教师管理' },
-  { path: '/admin/students', label: '学生管理' },
-  { path: '/admin/parents', label: '家长管理' },
-  { path: '/admin/grades', label: '年级管理' },
-  { path: '/admin/classes', label: '班级管理' },
-  { path: '/admin/notices', label: '通知管理' },
-  { path: '/admin/exams', label: '考试管理' },
-  { path: '/admin/subjects', label: '学科管理' },
-  { path: '/admin/scores', label: '成绩查询' },
-  { path: '/admin/leaves', label: '请假记录' },
-  { path: '/admin/growth-records', label: '成长档案' },
-  { path: '/admin/messages', label: '留言审计' },
-  { path: '/admin/operation-logs', label: '操作日志' },
-  { path: '/admin/teacher-assignments', label: '教师任课' },
-  { path: '/admin/student-classes', label: '学生分班' },
-  { path: '/admin/parent-bindings', label: '家长绑定' },
-]
+async function loadUnreadCount() {
+  if (!auth.token || auth.user?.mustChangePassword) {
+    unreadCount.value = 0
+    return
+  }
+  try {
+    unreadCount.value = await notificationApi.unreadCount()
+  } catch {
+    // Authentication errors are handled by the shared HTTP interceptor.
+  }
+}
 
-const teacherMenu = [
-  { path: '/teacher/home', label: '教师工作台' },
-  { path: '/teacher/assignments', label: '作业管理' },
-  { path: '/teacher/scores', label: '成绩管理' },
-  { path: '/teacher/leaves', label: '请假审批' },
-  { path: '/teacher/growth-records', label: '成长档案' },
-  { path: '/teacher/messages', label: '家校互动' },
-  { path: '/teacher/notices', label: '通知管理' },
-  { path: '/teacher/notices/read', label: '通知中心' },
-]
+async function loadNotifications() {
+  notificationLoading.value = true
+  try {
+    const result = await notificationApi.mine(notificationPage.value, 10)
+    notifications.value = result.records
+    notificationTotal.value = result.total
+  } finally {
+    notificationLoading.value = false
+  }
+}
 
-const studentMenu = [
-  { path: '/student/home', label: '学生首页' },
-  { path: '/student/assignments', label: '我的作业' },
-  { path: '/student/scores', label: '我的成绩' },
-  { path: '/student/leaves', label: '我的请假' },
-  { path: '/student/growth-records', label: '成长档案' },
-  { path: '/student/messages', label: '家校留言' },
-  { path: '/student/notices', label: '校园通知' },
-]
+async function openNotifications() {
+  notificationVisible.value = true
+  notificationPage.value = 1
+  await loadNotifications()
+}
 
-const parentMenu = [
-  { path: '/parent/home', label: '家长首页' },
-  { path: '/parent/assignments', label: '孩子作业' },
-  { path: '/parent/scores', label: '孩子成绩' },
-  { path: '/parent/leaves', label: '请假记录' },
-  { path: '/parent/growth-records', label: '成长档案' },
-  { path: '/parent/messages', label: '家校互动' },
-  { path: '/parent/notices', label: '校园通知' },
-]
+async function readNotification(item: UserNotification) {
+  if (item.isRead === 0) {
+    await notificationApi.markRead(item.id)
+    item.isRead = 1
+    unreadCount.value = Math.max(0, unreadCount.value - 1)
+  }
+}
 
-// All four roles share the same account settings entry.
-const menuItems = computed(() => {
-  const roleMenu = (() => {
-    if (auth.primaryRole === 'ADMIN') {
-      return adminMenu
-    }
-    if (auth.primaryRole === 'TEACHER') {
-      return teacherMenu
-    }
-    if (auth.primaryRole === 'STUDENT') {
-      return studentMenu
-    }
-    if (auth.primaryRole === 'PARENT') {
-      return parentMenu
-    }
-    return [{ path: homePath.value, label: pageTitle.value }]
-  })()
+async function markAllNotificationsRead() {
+  await notificationApi.markAllRead()
+  notifications.value.forEach((item) => {
+    item.isRead = 1
+  })
+  unreadCount.value = 0
+  ElMessage.success('全部消息已标记为已读')
+}
 
-  return [...roleMenu, { path: '/settings', label: '设置' }]
-})
+function formatNotificationTime(value: string) {
+  return new Date(value).toLocaleString('zh-CN', { hour12: false })
+}
 
 async function logout() {
   try {
@@ -125,6 +101,17 @@ async function logout() {
     await router.replace('/login')
   }
 }
+
+onMounted(() => {
+  void loadUnreadCount()
+  notificationTimer = window.setInterval(loadUnreadCount, 30000)
+})
+
+onBeforeUnmount(() => {
+  if (notificationTimer) {
+    window.clearInterval(notificationTimer)
+  }
+})
 </script>
 
 <template>
@@ -169,6 +156,11 @@ async function logout() {
           <h1>{{ pageTitle }}</h1>
         </div>
         <div class="user-area">
+          <ElBadge :hidden="unreadCount === 0" :max="99" :value="unreadCount">
+            <ElButton class="notification-button" plain @click="openNotifications">
+              消息
+            </ElButton>
+          </ElBadge>
           <div class="user-avatar">
             {{ auth.user?.realName?.slice(0, 1) ?? '?' }}
           </div>
@@ -185,6 +177,48 @@ async function logout() {
       </ElMain>
     </ElContainer>
   </ElContainer>
+
+  <ElDrawer v-model="notificationVisible" title="站内消息" size="460px">
+    <div class="notification-toolbar">
+      <span>未读 {{ unreadCount }} 条</span>
+      <ElButton
+        :disabled="unreadCount === 0"
+        link
+        type="primary"
+        @click="markAllNotificationsRead"
+      >
+        全部标记已读
+      </ElButton>
+    </div>
+    <div v-loading="notificationLoading" class="notification-list">
+      <button
+        v-for="item in notifications"
+        :key="item.id"
+        class="notification-item"
+        :class="{ unread: item.isRead === 0 }"
+        type="button"
+        @click="readNotification(item)"
+      >
+        <span class="notification-dot" />
+        <span class="notification-body">
+          <strong>{{ item.title }}</strong>
+          <span>{{ item.content }}</span>
+          <small>{{ formatNotificationTime(item.createdAt) }}</small>
+        </span>
+      </button>
+      <ElEmpty v-if="!notificationLoading && notifications.length === 0" description="暂无站内消息" />
+    </div>
+    <div v-if="notificationTotal > 10" class="notification-pagination">
+      <ElPagination
+        v-model:current-page="notificationPage"
+        :page-size="10"
+        :total="notificationTotal"
+        layout="prev, pager, next"
+        small
+        @current-change="loadNotifications"
+      />
+    </div>
+  </ElDrawer>
 </template>
 
 <style scoped>
@@ -329,6 +363,89 @@ async function logout() {
   display: flex;
   align-items: center;
   gap: 12px;
+}
+
+.notification-button {
+  margin-right: 4px;
+}
+
+.notification-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 14px;
+  color: #65788d;
+  font-size: 13px;
+}
+
+.notification-list {
+  display: grid;
+  gap: 10px;
+  min-height: 180px;
+}
+
+.notification-item {
+  display: flex;
+  gap: 12px;
+  width: 100%;
+  padding: 14px;
+  border: 1px solid #dce8f1;
+  border-radius: 12px;
+  color: inherit;
+  background: #f5fafd;
+  cursor: pointer;
+  text-align: left;
+}
+
+.notification-item.unread {
+  border-color: #9ecae2;
+  background: #e7f4fb;
+}
+
+.notification-dot {
+  flex: 0 0 auto;
+  width: 8px;
+  height: 8px;
+  margin-top: 6px;
+  border-radius: 50%;
+  background: #b6c4d2;
+}
+
+.notification-item.unread .notification-dot {
+  background: #3e8cbd;
+  box-shadow: 0 0 0 4px rgba(62, 140, 189, 0.13);
+}
+
+.notification-body {
+  display: grid;
+  min-width: 0;
+  flex: 1;
+  gap: 6px;
+}
+
+.notification-body strong {
+  color: #1d4059;
+  font-size: 14px;
+}
+
+.notification-body span {
+  overflow: hidden;
+  color: #63788d;
+  font-size: 12px;
+  line-height: 1.6;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.notification-body small {
+  color: #95a3b3;
+  font-size: 11px;
+}
+
+.notification-pagination {
+  display: flex;
+  justify-content: center;
+  margin-top: 18px;
 }
 
 .user-avatar {

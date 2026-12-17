@@ -11,5 +11,6 @@ public class NoticeQuery extends PageQuery {
     private String keyword;
     private String status;
     private String scopeType;
+    private String noticeType;
 }
 

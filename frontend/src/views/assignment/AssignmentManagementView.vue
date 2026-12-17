@@ -9,6 +9,7 @@ import {
 } from 'element-plus'
 
 import { assignmentApi } from '../../api/assignment'
+import RichTextEditor from '../../components/RichTextEditor.vue'
 import { fileApi } from '../../api/file'
 import type {
   AssignmentRow,
@@ -39,10 +40,12 @@ const query = reactive({
 const form = reactive({
   title: '',
   content: '',
+  assignmentType: 'WRITTEN' as AssignmentRow['assignmentType'],
   teachingKey: '',
   classId: 0,
   subjectId: 0,
   deadline: '',
+  lateSubmitHours: 12,
   maxScore: 100 as number | undefined,
 })
 const rules: FormRules<typeof form> = {
@@ -72,6 +75,10 @@ const gradeForm = reactive({
 const returnVisible = ref(false)
 const returnFormRef = ref<FormInstance>()
 const returnForm = reactive({ reason: '' })
+const batchMode = ref(false)
+const batchDrafts = reactive<
+  Record<number, { selected: boolean; score?: number; comment: string }>
+>({})
 const gradeRules: FormRules<typeof gradeForm> = {
   score: [
     { required: true, message: '请输入成绩', trigger: 'change' },
@@ -87,12 +94,18 @@ const statusMap: Record<string, { label: string; type: 'info' | 'success' | 'war
   PUBLISHED: { label: '已发布', type: 'success' },
   CLOSED: { label: '已关闭', type: 'warning' },
 }
+const assignmentTypeMap: Record<string, string> = {
+  WRITTEN: '书面作业',
+  ORAL: '口头作业',
+  PRACTICAL: '实践作业',
+}
 const submissionStatusMap: Record<
   string,
   { label: string; type: 'info' | 'success' | 'warning' | 'danger' | 'primary' }
 > = {
   UNSUBMITTED: { label: '未提交', type: 'info' },
   SUBMITTED: { label: '已提交', type: 'success' },
+  LATE: { label: '迟交', type: 'warning' },
   GRADED: { label: '已批改', type: 'primary' },
   RETURNED: { label: '已退回', type: 'danger' },
 }
@@ -102,6 +115,27 @@ const teachingOptions = computed(() =>
     value: `${item.classId}:${item.subjectId}`,
     label: `${item.gradeName}${item.className} · ${item.subjectName}`,
   })),
+)
+const batchSelectableRows = computed(() =>
+  submissions.value.filter((row) => batchSelectable(row)),
+)
+const batchSelectedCount = computed(
+  () =>
+    submissions.value.filter(
+      (row) => row.submissionId && batchDrafts[row.submissionId]?.selected,
+    ).length,
+)
+const batchAllSelected = computed(
+  () =>
+    batchSelectableRows.value.length > 0 &&
+    batchSelectableRows.value.every(
+      (row) => row.submissionId && batchDrafts[row.submissionId]?.selected,
+    ),
+)
+const batchIndeterminate = computed(
+  () =>
+    batchSelectedCount.value > 0 &&
+    batchSelectedCount.value < batchSelectableRows.value.length,
 )
 
 async function loadData() {
@@ -145,10 +179,12 @@ function resetForm() {
   Object.assign(form, {
     title: '',
     content: '',
+    assignmentType: 'WRITTEN',
     teachingKey: '',
     classId: 0,
     subjectId: 0,
     deadline: localDateTime(new Date(Date.now() + 7 * 24 * 60 * 60 * 1000)),
+    lateSubmitHours: 12,
     maxScore: 100,
   })
   attachments.value = []
@@ -167,10 +203,12 @@ async function openEdit(row: AssignmentRow) {
   Object.assign(form, {
     title: row.title,
     content: row.content,
+    assignmentType: row.assignmentType || 'WRITTEN',
     teachingKey: `${row.classId}:${row.subjectId}`,
     classId: row.classId,
     subjectId: row.subjectId,
     deadline: row.deadline.slice(0, 19),
+    lateSubmitHours: row.lateSubmitHours ?? 12,
     maxScore: row.maxScore,
   })
   attachments.value = row.attachments ?? []
@@ -193,9 +231,11 @@ async function saveAssignment() {
   const payload: AssignmentSavePayload = {
     title: form.title,
     content: form.content,
+    assignmentType: form.assignmentType,
     classId: form.classId,
     subjectId: form.subjectId,
     deadline: form.deadline.length === 16 ? `${form.deadline}:00` : form.deadline,
+    lateSubmitHours: form.lateSubmitHours,
     maxScore: form.maxScore,
     attachmentIds: attachments.value.map((item) => item.id),
   }
@@ -305,6 +345,7 @@ async function openSubmissions(row: AssignmentRow) {
   submissionQuery.keyword = ''
   submissionQuery.status = ''
   submissionPage.value = 1
+  batchMode.value = false
   submissionsVisible.value = true
   await loadSubmissions()
 }
@@ -323,8 +364,96 @@ async function loadSubmissions() {
     })
     submissions.value = result.records
     submissionTotal.value = result.total
+    resetBatchDrafts()
   } finally {
     submissionLoading.value = false
+  }
+}
+
+function batchSelectable(row: SubmissionRow) {
+  return Boolean(
+    row.submissionId &&
+      ['SUBMITTED', 'LATE', 'GRADED'].includes(row.status),
+  )
+}
+
+function resetBatchDrafts() {
+  for (const key of Object.keys(batchDrafts)) {
+    delete batchDrafts[Number(key)]
+  }
+  for (const row of submissions.value) {
+    if (row.submissionId && batchSelectable(row)) {
+      batchDrafts[row.submissionId] = {
+        selected: false,
+        score: row.score,
+        comment: row.comment || '',
+      }
+    }
+  }
+}
+
+function toggleBatchMode() {
+  batchMode.value = !batchMode.value
+  if (batchMode.value) {
+    resetBatchDrafts()
+  }
+}
+
+function toggleAllBatch(value: string | number | boolean) {
+  const selected = Boolean(value)
+  for (const row of batchSelectableRows.value) {
+    if (row.submissionId && batchDrafts[row.submissionId]) {
+      batchDrafts[row.submissionId].selected = selected
+    }
+  }
+}
+
+async function submitBatchGrade() {
+  if (!currentAssignment.value) {
+    return
+  }
+  const records: {
+    submissionId: number
+    score: number
+    comment?: string
+  }[] = []
+  for (const row of batchSelectableRows.value) {
+    if (!row.submissionId || !batchDrafts[row.submissionId]?.selected) {
+      continue
+    }
+    const draft = batchDrafts[row.submissionId]
+    if (draft.score === undefined || draft.score === null) {
+      ElMessage.warning(`请填写 ${row.studentName} 的成绩`)
+      return
+    }
+    if (
+      currentAssignment.value.maxScore !== undefined &&
+      draft.score > currentAssignment.value.maxScore
+    ) {
+      ElMessage.warning(`${row.studentName} 的成绩不能超过满分`)
+      return
+    }
+    records.push({
+      submissionId: row.submissionId,
+      score: draft.score,
+      comment: draft.comment.trim() || undefined,
+    })
+  }
+  if (records.length === 0) {
+    ElMessage.warning('请先选择需要批改的作业')
+    return
+  }
+  saving.value = true
+  try {
+    const count = await assignmentApi.batchGrade({
+      assignmentId: currentAssignment.value.id,
+      records,
+    })
+    ElMessage.success(`已批量批改 ${count} 份作业`)
+    batchMode.value = false
+    await Promise.all([loadSubmissions(), loadData()])
+  } finally {
+    saving.value = false
   }
 }
 
@@ -433,6 +562,7 @@ onMounted(async () => {
               <strong>{{ row.title }}</strong>
               <p class="assignment-sub">
                 {{ row.gradeName }}{{ row.className }} · {{ row.subjectName }}
+                · {{ assignmentTypeMap[row.assignmentType] || '书面作业' }}
               </p>
             </template>
           </ElTableColumn>
@@ -453,6 +583,9 @@ onMounted(async () => {
           </ElTableColumn>
           <ElTableColumn label="已批改" width="100">
             <template #default="{ row }">{{ row.gradedCount || 0 }}</template>
+          </ElTableColumn>
+          <ElTableColumn label="迟交" width="80">
+            <template #default="{ row }">{{ row.lateCount || 0 }}</template>
           </ElTableColumn>
           <ElTableColumn label="未交" width="90">
             <template #default="{ row }">
@@ -539,13 +672,31 @@ onMounted(async () => {
             <ElInputNumber v-model="form.maxScore" :min="0.01" :max="999" />
           </ElFormItem>
         </div>
+        <div class="two-column">
+          <ElFormItem label="作业类型">
+            <ElSelect v-model="form.assignmentType" style="width: 100%">
+              <ElOption label="书面作业" value="WRITTEN" />
+              <ElOption label="口头作业" value="ORAL" />
+              <ElOption label="实践作业" value="PRACTICAL" />
+            </ElSelect>
+          </ElFormItem>
+          <ElFormItem label="迟交宽限">
+            <div class="hours-field">
+              <ElInputNumber
+                v-model="form.lateSubmitHours"
+                :min="0"
+                :max="168"
+                :step="1"
+              />
+              <span>小时</span>
+            </div>
+          </ElFormItem>
+        </div>
         <ElFormItem label="作业内容" prop="content">
-          <ElInput
+          <RichTextEditor
             v-model="form.content"
-            maxlength="50000"
-            :rows="9"
-            show-word-limit
-            type="textarea"
+            :max-length="50000"
+            placeholder="请输入作业要求，可使用标题、列表、引用和链接"
           />
         </ElFormItem>
         <ElFormItem label="作业附件">
@@ -585,7 +736,16 @@ onMounted(async () => {
         <div>
           <ElTag effect="plain">提交清单</ElTag>
           <h2>{{ currentAssignment?.title }}</h2>
-          <p>截止：{{ formatDate(currentAssignment?.deadline) }}</p>
+          <p>
+            截止：{{ formatDate(currentAssignment?.deadline) }} ·
+            {{ assignmentTypeMap[currentAssignment?.assignmentType || 'WRITTEN'] }}
+            · 迟交宽限 {{ currentAssignment?.lateSubmitHours ?? 12 }} 小时
+          </p>
+        </div>
+        <div>
+          <ElButton plain type="primary" @click="toggleBatchMode">
+            {{ batchMode ? '退出批量批改' : '进入批量批改' }}
+          </ElButton>
         </div>
       </div>
       <div class="filter-bar drawer-filter">
@@ -598,12 +758,28 @@ onMounted(async () => {
         <ElSelect v-model="submissionQuery.status" clearable placeholder="全部状态">
           <ElOption label="未提交" value="UNSUBMITTED" />
           <ElOption label="已提交" value="SUBMITTED" />
+          <ElOption label="迟交" value="LATE" />
           <ElOption label="已批改" value="GRADED" />
           <ElOption label="已退回" value="RETURNED" />
         </ElSelect>
         <ElButton type="primary" @click="loadSubmissions">查询</ElButton>
       </div>
       <ElTable v-loading="submissionLoading" :data="submissions" empty-text="暂无学生">
+        <ElTableColumn v-if="batchMode" width="48" align="center">
+          <template #header>
+            <ElCheckbox
+              :model-value="batchAllSelected"
+              :indeterminate="batchIndeterminate"
+              @change="toggleAllBatch"
+            />
+          </template>
+          <template #default="{ row }">
+            <ElCheckbox
+              v-if="batchSelectable(row)"
+              v-model="batchDrafts[row.submissionId].selected"
+            />
+          </template>
+        </ElTableColumn>
         <ElTableColumn label="学生" width="140">
           <template #default="{ row }">
             <strong>{{ row.studentName }}</strong>
@@ -617,14 +793,14 @@ onMounted(async () => {
             </ElTag>
           </template>
         </ElTableColumn>
-        <ElTableColumn prop="attemptCount" label="次数" width="75" />
-        <ElTableColumn label="提交内容" min-width="160">
+        <ElTableColumn v-if="!batchMode" prop="attemptCount" label="次数" width="75" />
+        <ElTableColumn v-if="!batchMode" label="提交内容" min-width="160">
           <template #default="{ row }">
             <span v-if="row.content" class="truncate-text">{{ row.content }}</span>
             <span v-else class="muted-text">—</span>
           </template>
         </ElTableColumn>
-        <ElTableColumn label="附件" width="100">
+        <ElTableColumn v-if="!batchMode" label="附件" width="100">
           <template #default="{ row }">
             <ElButton
               v-if="row.attachments?.length"
@@ -637,8 +813,34 @@ onMounted(async () => {
             <span v-else class="muted-text">—</span>
           </template>
         </ElTableColumn>
-        <ElTableColumn label="成绩" width="80">
+        <ElTableColumn v-if="!batchMode" label="成绩" width="80">
           <template #default="{ row }">{{ row.score ?? '—' }}</template>
+        </ElTableColumn>
+        <ElTableColumn v-if="batchMode" label="批量成绩" width="125">
+          <template #default="{ row }">
+            <ElInputNumber
+              v-if="batchSelectable(row)"
+              v-model="batchDrafts[row.submissionId].score"
+              :min="0"
+              :max="currentAssignment?.maxScore || 999"
+              :precision="2"
+              controls-position="right"
+              size="small"
+            />
+            <span v-else class="muted-text">—</span>
+          </template>
+        </ElTableColumn>
+        <ElTableColumn v-if="batchMode" label="批量评语" min-width="180">
+          <template #default="{ row }">
+            <ElInput
+              v-if="batchSelectable(row)"
+              v-model="batchDrafts[row.submissionId].comment"
+              maxlength="5000"
+              placeholder="可选评语"
+              size="small"
+            />
+            <span v-else class="muted-text">—</span>
+          </template>
         </ElTableColumn>
         <ElTableColumn label="操作" width="150" fixed="right">
           <template #default="{ row }">
@@ -650,6 +852,15 @@ onMounted(async () => {
           </template>
         </ElTableColumn>
       </ElTable>
+      <div v-if="batchMode" class="batch-grade-bar">
+        <span>已选择 {{ batchSelectedCount }} / {{ batchSelectableRows.length }} 份可批改作业</span>
+        <div>
+          <ElButton @click="toggleBatchMode">取消</ElButton>
+          <ElButton :loading="saving" type="primary" @click="submitBatchGrade">
+            保存批量批改
+          </ElButton>
+        </div>
+      </div>
       <div class="pagination-row">
         <ElPagination
           v-model:current-page="submissionPage"
@@ -784,6 +995,24 @@ onMounted(async () => {
 
 .score-hint {
   margin-left: 8px;
+}
+
+.hours-field {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.batch-grade-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 16px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  color: #52657e;
+  background: #f2f7fd;
+  font-size: 13px;
 }
 </style>
 

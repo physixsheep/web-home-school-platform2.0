@@ -15,7 +15,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 @Tag(name = "数据统计工作台")
 @RestController
-@RequestMapping("/api/dashboard")
+@RequestMapping("/api/v1/dashboard")
 public class DashboardController {
 
     private final DashboardService dashboardService;
@@ -26,14 +26,14 @@ public class DashboardController {
 
     @Operation(summary = "管理员全校实时统计")
     @GetMapping("/admin")
-    @PreAuthorize("hasRole('ADMIN')")
+    @PreAuthorize("hasAuthority('dashboard:admin')")
     public ApiResponse<AdminDashboardVO> adminDashboard() {
         return ApiResponse.success(dashboardService.adminDashboard());
     }
 
     @Operation(summary = "教师工作台实时统计")
     @GetMapping("/teacher")
-    @PreAuthorize("hasRole('TEACHER')")
+    @PreAuthorize("hasAuthority('dashboard:teacher')")
     public ApiResponse<TeacherDashboardVO> teacherDashboard(
             @AuthenticationPrincipal UserPrincipal principal) {
         return ApiResponse.success(dashboardService.teacherDashboard(principal));

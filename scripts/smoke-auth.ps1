@@ -260,6 +260,36 @@ try {
             throw "Failed to seed the foundation data."
         }
 
+        $securitySeedExitCode = Invoke-NativeCommand `
+            -FilePath $mysql `
+            -Arguments @(
+                "--protocol=TCP",
+                "--host=127.0.0.1",
+                "--port=$mysqlPort",
+                "--user=root",
+                "--default-character-set=utf8mb4",
+                "home_school_platform",
+                "--execute=source database/20_security_rbac.sql"
+            )
+        if ($securitySeedExitCode -ne 0) {
+            throw "Failed to seed security and RBAC data."
+        }
+
+        $registrationMigrationExitCode = Invoke-NativeCommand `
+            -FilePath $mysql `
+            -Arguments @(
+                "--protocol=TCP",
+                "--host=127.0.0.1",
+                "--port=$mysqlPort",
+                "--user=root",
+                "--default-character-set=utf8mb4",
+                "home_school_platform",
+                "--execute=source database/21_user_role_registration.sql"
+            )
+        if ($registrationMigrationExitCode -ne 0) {
+            throw "Failed to apply the registration and role migration."
+        }
+
         $noticeSchemaExitCode = Invoke-NativeCommand `
             -FilePath $mysql `
             -Arguments @(
@@ -380,6 +410,36 @@ try {
             throw "Failed to seed leave data."
         }
 
+        $attendanceSchemaExitCode = Invoke-NativeCommand `
+            -FilePath $mysql `
+            -Arguments @(
+                "--protocol=TCP",
+                "--host=127.0.0.1",
+                "--port=$mysqlPort",
+                "--user=root",
+                "--default-character-set=utf8mb4",
+                "home_school_platform",
+                "--execute=source database/25_attendance_schema.sql"
+            )
+        if ($attendanceSchemaExitCode -ne 0) {
+            throw "Failed to create attendance tables and permissions."
+        }
+
+        $backupSchemaExitCode = Invoke-NativeCommand `
+            -FilePath $mysql `
+            -Arguments @(
+                "--protocol=TCP",
+                "--host=127.0.0.1",
+                "--port=$mysqlPort",
+                "--user=root",
+                "--default-character-set=utf8mb4",
+                "home_school_platform",
+                "--execute=source database/26_backup_schema.sql"
+            )
+        if ($backupSchemaExitCode -ne 0) {
+            throw "Failed to create backup tables and permissions."
+        }
+
         $growthSchemaExitCode = Invoke-NativeCommand `
             -FilePath $mysql `
             -Arguments @(
@@ -465,6 +525,9 @@ try {
     $env:DB_PASSWORD = ""
     $env:SERVER_PORT = "$apiPort"
     $env:UPLOAD_ROOT = Join-Path $runRoot "uploads"
+    $env:BACKUP_ROOT = Join-Path $runRoot "backups"
+    $env:BACKUP_DAILY_INCREMENTAL_CRON = "0 0 0 1 1 *"
+    $env:BACKUP_WEEKLY_FULL_CRON = "0 30 0 1 1 *"
 
     $jar = Join-Path $projectRoot "backend\\target\\home-school-platform-0.1.0-SNAPSHOT.jar"
     if (-not (Test-Path -LiteralPath $jar)) {
@@ -492,38 +555,42 @@ try {
 
     $adminToken = ""
     $teacherToken = ""
+    $teacherRefreshToken = ""
     $studentToken = ""
     $parentToken = ""
     foreach ($credential in $credentials) {
         $login = Invoke-JsonPost `
-            -Uri "$baseUrl/api/auth/login" `
+            -Uri "$baseUrl/api/v1/auth/login" `
             -Body @{ username = $credential.username; password = $credential.password }
-        if ($login.code -ne 200 -or $login.data.user.roles[0] -ne $credential.role) {
+        if ($login.code -ne 0 -or $login.data.user.roles[0] -ne $credential.role) {
             throw "Login or role verification failed for $($credential.username)."
+        }
+        if ($login.data.user.menus.Count -lt 2 -or $login.data.user.permissions.Count -lt 5) {
+            throw "Dynamic menus or permissions were not returned for $($credential.username)."
         }
 
         $me = Invoke-RestMethod `
             -Method Get `
-            -Uri "$baseUrl/api/auth/me" `
+            -Uri "$baseUrl/api/v1/auth/me" `
             -Headers @{ Authorization = "Bearer $($login.data.token)" }
-        if ($me.code -ne 200 -or $me.data.username -ne $credential.username) {
+        if ($me.code -ne 0 -or $me.data.username -ne $credential.username) {
             throw "Current-user verification failed for $($credential.username)."
         }
 
         if ($credential.role -eq "ADMIN") {
             $adminToken = $login.data.token
             $logout = Invoke-JsonPost `
-                -Uri "$baseUrl/api/auth/logout" `
+                -Uri "$baseUrl/api/v1/auth/logout" `
                 -Token $login.data.token `
-                -Body @{}
-            if ($logout.code -ne 200) {
+                -Body @{ refreshToken = $login.data.refreshToken }
+            if ($logout.code -ne 0) {
                 throw "Logout verification failed."
             }
 
             $statusAfterLogout = Get-HttpStatus {
                 Invoke-RestMethod `
                     -Method Get `
-                    -Uri "$baseUrl/api/auth/me" `
+                    -Uri "$baseUrl/api/v1/auth/me" `
                     -Headers @{ Authorization = "Bearer $($login.data.token)" }
             }
             if ($statusAfterLogout -ne 401) {
@@ -533,6 +600,7 @@ try {
             $studentToken = $login.data.token
         } elseif ($credential.role -eq "TEACHER") {
             $teacherToken = $login.data.token
+            $teacherRefreshToken = $login.data.refreshToken
         } elseif ($credential.role -eq "PARENT") {
             $parentToken = $login.data.token
         }
@@ -545,9 +613,30 @@ try {
         } | Format-Table -AutoSize
     }
 
+    $refreshedSession = Invoke-JsonPost `
+        -Uri "$baseUrl/api/v1/auth/refresh" `
+        -Body @{ refreshToken = $teacherRefreshToken }
+    if (
+        $refreshedSession.code -ne 0 -or
+        -not $refreshedSession.data.token -or
+        -not $refreshedSession.data.refreshToken -or
+        $refreshedSession.data.refreshToken -eq $teacherRefreshToken
+    ) {
+        throw "Refresh token rotation failed."
+    }
+    $teacherToken = $refreshedSession.data.token
+    $oldRefreshStatus = Get-HttpStatus {
+        Invoke-JsonPost `
+            -Uri "$baseUrl/api/v1/auth/refresh" `
+            -Body @{ refreshToken = $teacherRefreshToken }
+    }
+    if ($oldRefreshStatus -ne 401) {
+        throw "A consumed refresh token remained valid. HTTP $oldRefreshStatus"
+    }
+
     $invalidPasswordStatus = Get-HttpStatus {
         Invoke-JsonPost `
-            -Uri "$baseUrl/api/auth/login" `
+            -Uri "$baseUrl/api/v1/auth/login" `
             -Body @{ username = "admin"; password = "WrongPassword1" }
     }
     if ($invalidPasswordStatus -ne 401) {
@@ -557,7 +646,7 @@ try {
     $nonAdminStatus = Get-HttpStatus {
         Invoke-RestMethod `
             -Method Get `
-            -Uri "$baseUrl/api/admin/users?page=1&size=10" `
+            -Uri "$baseUrl/api/v1/admin/users?page=1&size=10" `
             -Headers @{ Authorization = "Bearer $studentToken" }
     }
     if ($nonAdminStatus -ne 403) {
@@ -565,14 +654,14 @@ try {
     }
 
     $adminLogin = Invoke-JsonPost `
-        -Uri "$baseUrl/api/auth/login" `
+        -Uri "$baseUrl/api/v1/auth/login" `
         -Body @{ username = "admin"; password = "Admin@123" }
     $adminToken = $adminLogin.data.token
     $adminHeaders = @{ Authorization = "Bearer $adminToken" }
 
     $roleCount = (Invoke-RestMethod `
         -Method Get `
-        -Uri "$baseUrl/api/admin/roles" `
+        -Uri "$baseUrl/api/v1/admin/roles" `
         -Headers $adminHeaders).data.Count
     if ($roleCount -ne 4) {
         throw "Administrator role listing returned $roleCount roles instead of 4."
@@ -580,7 +669,7 @@ try {
 
     $suffix = "$PID"
     $teacherUser = Invoke-JsonPost `
-        -Uri "$baseUrl/api/admin/users" `
+        -Uri "$baseUrl/api/v1/admin/users" `
         -Token $adminToken `
         -Body @{
             username = "teacher_smoke_$suffix"
@@ -594,7 +683,7 @@ try {
             hireDate = "2026-09-01"
         }
     $studentUser = Invoke-JsonPost `
-        -Uri "$baseUrl/api/admin/users" `
+        -Uri "$baseUrl/api/v1/admin/users" `
         -Token $adminToken `
         -Body @{
             username = "student_smoke_$suffix"
@@ -607,7 +696,7 @@ try {
             enrollmentDate = "2026-09-01"
         }
     $parentUser = Invoke-JsonPost `
-        -Uri "$baseUrl/api/admin/users" `
+        -Uri "$baseUrl/api/v1/admin/users" `
         -Token $adminToken `
         -Body @{
             username = "parent_smoke_$suffix"
@@ -618,21 +707,228 @@ try {
             occupation = "Smoke Occupation"
         }
 
+    $phoneSuffix = $suffix.ToString().PadLeft(8, "0")
+    if ($phoneSuffix.Length -gt 8) {
+        $phoneSuffix = $phoneSuffix.Substring($phoneSuffix.Length - 8)
+    }
+    $registeredParentPhone = "139$phoneSuffix"
+    $registeredStudentPhone = "136$phoneSuffix"
+    $registeredParent = Invoke-JsonPost `
+        -Uri "$baseUrl/api/v1/auth/register" `
+        -Body @{
+            username = "reg_parent_$suffix"
+            password = "RegParent1"
+            confirmPassword = "RegParent1"
+            realName = "Registered Parent"
+            phone = $registeredParentPhone
+            email = "reg_parent_$suffix@example.test"
+            roleCode = "PARENT"
+        }
+    $registeredStudent = Invoke-JsonPost `
+        -Uri "$baseUrl/api/v1/auth/register" `
+        -Body @{
+            username = "reg_student_$suffix"
+            password = "RegStudent1"
+            confirmPassword = "RegStudent1"
+            realName = "Registered Student"
+            phone = $registeredStudentPhone
+            roleCode = "STUDENT"
+            identifier = "RS$suffix"
+            gender = "FEMALE"
+        }
+    if (-not $registeredParent.data.id -or -not $registeredStudent.data.id) {
+        throw "Public student/parent registration failed."
+    }
+    $phoneLogin = Invoke-JsonPost `
+        -Uri "$baseUrl/api/v1/auth/login" `
+        -Body @{
+            username = $registeredParentPhone
+            password = "RegParent1"
+        }
+    if (
+        $phoneLogin.code -ne 0 -or
+        $phoneLogin.data.user.username -ne "reg_parent_$suffix" -or
+        $phoneLogin.data.user.mustChangePassword
+    ) {
+        throw "Phone-number login or registration state verification failed."
+    }
+
+    $initialTeacherLogin = Invoke-JsonPost `
+        -Uri "$baseUrl/api/v1/auth/login" `
+        -Body @{
+            username = "teacher_smoke_$suffix"
+            password = "SmokeTeacher1"
+        }
+    if (-not $initialTeacherLogin.data.user.mustChangePassword) {
+        throw "Administrator-created user was not marked for first-login password change."
+    }
+    $firstLoginBlockedStatus = Get-HttpStatus {
+        Invoke-RestMethod `
+            -Method Get `
+            -Uri "$baseUrl/api/v1/assignments/manage?page=1&size=10" `
+            -Headers @{ Authorization = "Bearer $($initialTeacherLogin.data.token)" }
+    }
+    if ($firstLoginBlockedStatus -ne 403) {
+        throw "First-login user accessed business APIs before changing password."
+    }
+    Invoke-JsonPut `
+        -Uri "$baseUrl/api/v1/auth/password" `
+        -Token $initialTeacherLogin.data.token `
+        -Body @{
+            currentPassword = "SmokeTeacher1"
+            newPassword = "SmokeTeacher2"
+            confirmPassword = "SmokeTeacher2"
+        } | Out-Null
+    $teacherSmokePassword = "SmokeTeacher2"
+    $changedTeacherLogin = Invoke-JsonPost `
+        -Uri "$baseUrl/api/v1/auth/login" `
+        -Body @{
+            username = "teacher_smoke_$suffix"
+            password = $teacherSmokePassword
+        }
+    if (
+        $changedTeacherLogin.code -ne 0 -or
+        $changedTeacherLogin.data.user.mustChangePassword
+    ) {
+        throw "First-login password change did not clear the forced-change flag."
+    }
+
+    $importHeader = "登录账号,初始密码,姓名,角色编码,手机号,邮箱,工号/学号,性别,职称,专业方向,入职日期,出生日期,入学日期,职业,紧急联系电话"
+    $importValid = @(
+        "import_parent_$suffix",
+        "ImportPass1",
+        "Imported Parent",
+        "PARENT",
+        "137$phoneSuffix",
+        "import_parent_$suffix@example.test",
+        "", "", "", "", "", "", "", "", ""
+    ) -join ","
+    $importInvalid = @(
+        "import_bad_$suffix",
+        "weak",
+        "Invalid Import",
+        "PARENT",
+        "", "", "", "", "", "", "", "", "", "", ""
+    ) -join ","
+    $importCsv = Join-Path $runRoot "users-import.csv"
+    [System.IO.File]::WriteAllText(
+        $importCsv,
+        $importHeader + "`n" + $importValid + "`n" + $importInvalid + "`n",
+        [System.Text.UTF8Encoding]::new($false))
+    $importTemplate = Join-Path $runRoot "user-import-template.xlsx"
+    & curl.exe -sS `
+        -H "Authorization: Bearer $adminToken" `
+        "$baseUrl/api/v1/admin/users/import-template" `
+        -o $importTemplate
+    if (
+        -not (Test-Path -LiteralPath $importTemplate) -or
+        [System.IO.File]::ReadAllBytes($importTemplate).Length -lt 100 -or
+        [System.IO.File]::ReadAllBytes($importTemplate)[0] -ne 0x50
+    ) {
+        throw "User import template was not a valid XLSX file."
+    }
+    $importRaw = & curl.exe -sS `
+        -X POST `
+        -H "Authorization: Bearer $adminToken" `
+        -F "file=@$importCsv;type=text/csv" `
+        "$baseUrl/api/v1/admin/users/import"
+    $importResult = $importRaw | ConvertFrom-Json
+    if (
+        $importResult.code -ne 0 -or
+        $importResult.data.successCount -ne 1 -or
+        $importResult.data.failureCount -ne 1
+    ) {
+        throw "User batch import did not return the expected partial result."
+    }
+    $importedLogin = Invoke-JsonPost `
+        -Uri "$baseUrl/api/v1/auth/login" `
+        -Body @{
+            username = "137$phoneSuffix"
+            password = "ImportPass1"
+        }
+    if (
+        $importedLogin.code -ne 0 -or
+        -not $importedLogin.data.user.mustChangePassword
+    ) {
+        throw "Batch-imported user could not log in or was not forced to change password."
+    }
+
+    $weakPasswordStatus = Get-HttpStatus {
+        Invoke-JsonPost `
+            -Uri "$baseUrl/api/v1/admin/users" `
+            -Token $adminToken `
+            -Body @{
+                username = "weak_smoke_$suffix"
+                password = "weakpassword"
+                realName = "Weak Password User"
+                roleCode = "PARENT"
+            }
+    }
+    if ($weakPasswordStatus -ne 400) {
+        throw "Weak password was not rejected. HTTP $weakPasswordStatus"
+    }
+
+    $lockUser = Invoke-JsonPost `
+        -Uri "$baseUrl/api/v1/admin/users" `
+        -Token $adminToken `
+        -Body @{
+            username = "lock_smoke_$suffix"
+            password = "LockPass1"
+            realName = "Lock Policy User"
+            roleCode = "PARENT"
+        }
+    for ($attempt = 1; $attempt -le 4; $attempt++) {
+        $attemptStatus = Get-HttpStatus {
+            Invoke-JsonPost `
+                -Uri "$baseUrl/api/v1/auth/login" `
+                -Body @{ username = "lock_smoke_$suffix"; password = "WrongPass1" }
+        }
+        if ($attemptStatus -ne 401) {
+            throw "Login failure $attempt returned HTTP $attemptStatus instead of 401."
+        }
+    }
+    $fifthFailureStatus = Get-HttpStatus {
+        Invoke-JsonPost `
+            -Uri "$baseUrl/api/v1/auth/login" `
+            -Body @{ username = "lock_smoke_$suffix"; password = "WrongPass1" }
+    }
+    if ($fifthFailureStatus -ne 423) {
+        throw "Fifth failed login returned HTTP $fifthFailureStatus instead of 423."
+    }
+    $lockedCorrectStatus = Get-HttpStatus {
+        Invoke-JsonPost `
+            -Uri "$baseUrl/api/v1/auth/login" `
+            -Body @{ username = "lock_smoke_$suffix"; password = "LockPass1" }
+    }
+    if ($lockedCorrectStatus -ne 423) {
+        throw "Locked account accepted a correct password. HTTP $lockedCorrectStatus"
+    }
+    Invoke-JsonPatch `
+        -Uri "$baseUrl/api/v1/admin/users/$($lockUser.data.id)/status" `
+        -Token $adminToken `
+        -Body @{ status = "ENABLED" } | Out-Null
+    $unlockedLogin = Invoke-JsonPost `
+        -Uri "$baseUrl/api/v1/auth/login" `
+        -Body @{ username = "lock_smoke_$suffix"; password = "LockPass1" }
+    if ($unlockedLogin.code -ne 0) {
+        throw "Administrator could not unlock the account by re-enabling it."
+    }
+
     $teacherProfile = (Invoke-RestMethod `
         -Method Get `
-        -Uri "$baseUrl/api/admin/options/teachers" `
+        -Uri "$baseUrl/api/v1/admin/options/teachers" `
         -Headers $adminHeaders).data |
         Where-Object { $_.label -eq "Org Smoke Teacher" } |
         Select-Object -First 1
     $studentProfile = (Invoke-RestMethod `
         -Method Get `
-        -Uri "$baseUrl/api/admin/options/students" `
+        -Uri "$baseUrl/api/v1/admin/options/students" `
         -Headers $adminHeaders).data |
         Where-Object { $_.label -eq "Org Smoke Student" } |
         Select-Object -First 1
     $parentProfile = (Invoke-RestMethod `
         -Method Get `
-        -Uri "$baseUrl/api/admin/options/parents" `
+        -Uri "$baseUrl/api/v1/admin/options/parents" `
         -Headers $adminHeaders).data |
         Where-Object { $_.label -eq "Org Smoke Parent" } |
         Select-Object -First 1
@@ -641,7 +937,7 @@ try {
     }
 
     $grade = Invoke-JsonPost `
-        -Uri "$baseUrl/api/admin/grades" `
+        -Uri "$baseUrl/api/v1/admin/grades" `
         -Token $adminToken `
         -Body @{
             gradeName = "Grade2-$suffix"
@@ -650,7 +946,7 @@ try {
             status = "ENABLED"
         }
     $class = Invoke-JsonPost `
-        -Uri "$baseUrl/api/admin/classes" `
+        -Uri "$baseUrl/api/v1/admin/classes" `
         -Token $adminToken `
         -Body @{
             gradeId = $grade.data.id
@@ -660,7 +956,7 @@ try {
             status = "ENABLED"
         }
     $binding = Invoke-JsonPost `
-        -Uri "$baseUrl/api/admin/parent-bindings" `
+        -Uri "$baseUrl/api/v1/admin/parent-bindings" `
         -Token $adminToken `
         -Body @{
             parentId = $parentProfile.id
@@ -669,7 +965,7 @@ try {
             isPrimary = 1
         }
     $assignment = Invoke-JsonPost `
-        -Uri "$baseUrl/api/admin/teacher-assignments" `
+        -Uri "$baseUrl/api/v1/admin/teacher-assignments" `
         -Token $adminToken `
         -Body @{
             teacherId = $teacherProfile.id
@@ -679,7 +975,7 @@ try {
             startDate = "2026-09-01"
         }
     $studentClass = Invoke-JsonPost `
-        -Uri "$baseUrl/api/admin/student-classes" `
+        -Uri "$baseUrl/api/v1/admin/student-classes" `
         -Token $adminToken `
         -Body @{
             studentId = $studentProfile.id
@@ -688,7 +984,7 @@ try {
         }
 
     Invoke-JsonPut `
-        -Uri "$baseUrl/api/admin/users/$($teacherUser.data.id)" `
+        -Uri "$baseUrl/api/v1/admin/users/$($teacherUser.data.id)" `
         -Token $adminToken `
         -Body @{
             realName = "Org Smoke Teacher Updated"
@@ -696,7 +992,7 @@ try {
             email = ""
         } | Out-Null
     Invoke-JsonPut `
-        -Uri "$baseUrl/api/admin/grades/$($grade.data.id)" `
+        -Uri "$baseUrl/api/v1/admin/grades/$($grade.data.id)" `
         -Token $adminToken `
         -Body @{
             gradeName = "Grade2Updated-$suffix"
@@ -705,7 +1001,7 @@ try {
             status = "ENABLED"
         } | Out-Null
     Invoke-JsonPut `
-        -Uri "$baseUrl/api/admin/classes/$($class.data.id)" `
+        -Uri "$baseUrl/api/v1/admin/classes/$($class.data.id)" `
         -Token $adminToken `
         -Body @{
             gradeId = $grade.data.id
@@ -716,7 +1012,7 @@ try {
         } | Out-Null
 
     $deleteGrade = Invoke-JsonPost `
-        -Uri "$baseUrl/api/admin/grades" `
+        -Uri "$baseUrl/api/v1/admin/grades" `
         -Token $adminToken `
         -Body @{
             gradeName = "DeleteGrade-$suffix"
@@ -725,7 +1021,7 @@ try {
             status = "ENABLED"
         }
     $deleteClass = Invoke-JsonPost `
-        -Uri "$baseUrl/api/admin/classes" `
+        -Uri "$baseUrl/api/v1/admin/classes" `
         -Token $adminToken `
         -Body @{
             gradeId = $deleteGrade.data.id
@@ -734,10 +1030,10 @@ try {
             status = "ENABLED"
         }
     Invoke-Delete `
-        -Uri "$baseUrl/api/admin/classes/$($deleteClass.data.id)" `
+        -Uri "$baseUrl/api/v1/admin/classes/$($deleteClass.data.id)" `
         -Token $adminToken | Out-Null
     Invoke-Delete `
-        -Uri "$baseUrl/api/admin/grades/$($deleteGrade.data.id)" `
+        -Uri "$baseUrl/api/v1/admin/grades/$($deleteGrade.data.id)" `
         -Token $adminToken | Out-Null
     $missingCreatedId = (
         -not $teacherUser.data.id -or
@@ -754,19 +1050,19 @@ try {
 
     $teacherPage = Invoke-RestMethod `
         -Method Get `
-        -Uri "$baseUrl/api/admin/users?page=1&size=20&roleCode=TEACHER&keyword=$suffix" `
+        -Uri "$baseUrl/api/v1/admin/users?page=1&size=20&roleCode=TEACHER&keyword=$suffix" `
         -Headers $adminHeaders
     $bindingPage = Invoke-RestMethod `
         -Method Get `
-        -Uri "$baseUrl/api/admin/parent-bindings?page=1&size=20&keyword=$suffix" `
+        -Uri "$baseUrl/api/v1/admin/parent-bindings?page=1&size=20&keyword=$suffix" `
         -Headers $adminHeaders
     $assignmentPage = Invoke-RestMethod `
         -Method Get `
-        -Uri "$baseUrl/api/admin/teacher-assignments?page=1&size=20&keyword=$suffix" `
+        -Uri "$baseUrl/api/v1/admin/teacher-assignments?page=1&size=20&keyword=$suffix" `
         -Headers $adminHeaders
     $studentClassPage = Invoke-RestMethod `
         -Method Get `
-        -Uri "$baseUrl/api/admin/student-classes?page=1&size=20&keyword=$suffix" `
+        -Uri "$baseUrl/api/v1/admin/student-classes?page=1&size=20&keyword=$suffix" `
         -Headers $adminHeaders
     $missingPageData = (
         $teacherPage.data.total -lt 1 -or
@@ -779,12 +1075,12 @@ try {
     }
 
     Invoke-JsonPatch `
-        -Uri "$baseUrl/api/admin/parent-bindings/$($binding.data.id)/status" `
+        -Uri "$baseUrl/api/v1/admin/parent-bindings/$($binding.data.id)/status" `
         -Token $adminToken `
         -Body @{ status = "REVOKED" } | Out-Null
     Invoke-RestMethod `
         -Method Patch `
-        -Uri "$baseUrl/api/admin/teacher-assignments/$($assignment.data.id)/end" `
+        -Uri "$baseUrl/api/v1/admin/teacher-assignments/$($assignment.data.id)/end" `
         -Headers $adminHeaders | Out-Null
 
     $uploadSource = Join-Path $runRoot "notice-smoke.txt"
@@ -795,12 +1091,12 @@ try {
         --request POST `
         --header "Authorization: Bearer $adminToken" `
         --form "file=@$uploadSource;type=text/plain" `
-        "$baseUrl/api/files"
+        "$baseUrl/api/v1/files"
     if ($LASTEXITCODE -ne 0) {
         throw "Attachment upload request failed."
     }
     $upload = $uploadRaw | ConvertFrom-Json
-    if ($upload.code -ne 200 -or -not $upload.data.id) {
+    if ($upload.code -ne 0 -or -not $upload.data.id) {
         throw "Attachment upload did not return an attachment ID."
     }
     $tempDownloadStatus = & curl.exe `
@@ -808,26 +1104,29 @@ try {
         --output NUL `
         --write-out "%{http_code}" `
         --header "Authorization: Bearer $studentToken" `
-        "$baseUrl/api/files/$($upload.data.id)/download"
+        "$baseUrl/api/v1/files/$($upload.data.id)/download"
     if ($tempDownloadStatus -ne "403") {
         throw "An unbound temporary attachment was downloadable by another user."
     }
 
     $draftNotice = Invoke-JsonPost `
-        -Uri "$baseUrl/api/notices" `
+        -Uri "$baseUrl/api/v1/notices" `
         -Token $adminToken `
         -Body @{
             title = "Smoke school notice $suffix"
-            content = "Published notice content for smoke testing."
+            content = "<strong>Safe notice content</strong><script>alert('xss')</script><a href='javascript:alert(1)'>unsafe link</a>"
+            noticeType = "EXAM"
+            isTop = $true
+            expiresAt = (Get-Date).AddDays(7).ToString("yyyy-MM-ddTHH:mm:ss")
             scopeType = "ALL"
             attachmentIds = @($upload.data.id)
         }
     Invoke-JsonPost `
-        -Uri "$baseUrl/api/notices/$($draftNotice.data.id)/publish" `
+        -Uri "$baseUrl/api/v1/notices/$($draftNotice.data.id)/publish" `
         -Token $adminToken `
         -Body @{} | Out-Null
     $gradeNotice = Invoke-JsonPost `
-        -Uri "$baseUrl/api/notices" `
+        -Uri "$baseUrl/api/v1/notices" `
         -Token $adminToken `
         -Body @{
             title = "Smoke grade notice $suffix"
@@ -836,31 +1135,66 @@ try {
             gradeId = 1
         }
     Invoke-JsonPost `
-        -Uri "$baseUrl/api/notices/$($gradeNotice.data.id)/publish" `
+        -Uri "$baseUrl/api/v1/notices/$($gradeNotice.data.id)/publish" `
         -Token $adminToken `
         -Body @{} | Out-Null
 
     $studentNotices = Invoke-RestMethod `
         -Method Get `
-        -Uri "$baseUrl/api/notices?page=1&size=20&keyword=$suffix" `
+        -Uri "$baseUrl/api/v1/notices?page=1&size=20&keyword=$suffix" `
         -Headers @{ Authorization = "Bearer $studentToken" }
     if ($studentNotices.data.total -lt 2) {
         throw "Published ALL or GRADE notices were not visible to the student."
     }
+    $topNotice = $studentNotices.data.records |
+        Where-Object { $_.id -eq $draftNotice.data.id } |
+        Select-Object -First 1
+    if (
+        -not $topNotice -or
+        $topNotice.noticeType -ne "EXAM" -or
+        $topNotice.isTop -ne 1 -or
+        $studentNotices.data.records[0].id -ne $draftNotice.data.id
+    ) {
+        throw "Notice type, pinned ordering, or expiry metadata was not returned correctly."
+    }
+    $sanitizedNotice = Invoke-RestMethod `
+        -Method Get `
+        -Uri "$baseUrl/api/v1/notices/$($draftNotice.data.id)" `
+        -Headers @{ Authorization = "Bearer $studentToken" }
+    if (
+        $sanitizedNotice.data.content -notmatch "<strong>" -or
+        $sanitizedNotice.data.content -match "<script" -or
+        $sanitizedNotice.data.content -match "javascript:"
+    ) {
+        throw "Rich-text XSS sanitization failed."
+    }
     Invoke-JsonPost `
-        -Uri "$baseUrl/api/notices/$($draftNotice.data.id)/read" `
+        -Uri "$baseUrl/api/v1/notices/$($draftNotice.data.id)/read" `
         -Token $studentToken `
         -Body @{} | Out-Null
     Invoke-JsonPost `
-        -Uri "$baseUrl/api/notices/$($draftNotice.data.id)/read" `
+        -Uri "$baseUrl/api/v1/notices/$($draftNotice.data.id)/read" `
         -Token $studentToken `
         -Body @{} | Out-Null
     $noticeReaders = Invoke-RestMethod `
         -Method Get `
-        -Uri "$baseUrl/api/notices/$($draftNotice.data.id)/readers?page=1&size=20" `
+        -Uri "$baseUrl/api/v1/notices/$($draftNotice.data.id)/readers?page=1&size=20" `
         -Headers $adminHeaders
     if ($noticeReaders.data.total -ne 1) {
         throw "Idempotent notice read test failed."
+    }
+    $studentNotificationPage = Invoke-RestMethod `
+        -Method Get `
+        -Uri "$baseUrl/api/v1/notifications/my?page=1&size=50" `
+        -Headers @{ Authorization = "Bearer $studentToken" }
+    $publishedNotification = $studentNotificationPage.data.records |
+        Where-Object {
+            $_.noticeId -eq $draftNotice.data.id -and
+            $_.notificationType -eq "NOTICE_PUBLISHED"
+        } |
+        Select-Object -First 1
+    if (-not $publishedNotification -or $publishedNotification.isRead -ne 1) {
+        throw "Published notice in-app notification was missing or not marked read."
     }
 
     $downloadPath = Join-Path $runRoot "downloaded-notice.txt"
@@ -869,13 +1203,13 @@ try {
         --output $downloadPath `
         --write-out "%{http_code}" `
         --header "Authorization: Bearer $studentToken" `
-        "$baseUrl/api/files/$($upload.data.id)/download"
+        "$baseUrl/api/v1/files/$($upload.data.id)/download"
     if ($downloadStatus -ne "200" -or -not (Test-Path -LiteralPath $downloadPath)) {
         throw "Authorized attachment download failed."
     }
 
     $teacherNotice = Invoke-JsonPost `
-        -Uri "$baseUrl/api/notices" `
+        -Uri "$baseUrl/api/v1/notices" `
         -Token $teacherToken `
         -Body @{
             title = "Smoke class notice $suffix"
@@ -884,19 +1218,39 @@ try {
             classId = 1
         }
     Invoke-JsonPost `
-        -Uri "$baseUrl/api/notices/$($teacherNotice.data.id)/publish" `
+        -Uri "$baseUrl/api/v1/notices/$($teacherNotice.data.id)/publish" `
         -Token $teacherToken `
         -Body @{} | Out-Null
     $parentNotices = Invoke-RestMethod `
         -Method Get `
-        -Uri "$baseUrl/api/notices?page=1&size=20&keyword=$suffix" `
+        -Uri "$baseUrl/api/v1/notices?page=1&size=20&keyword=$suffix" `
         -Headers @{ Authorization = "Bearer $parentToken" }
     if ($parentNotices.data.total -lt 1) {
         throw "A class notice was not visible to a bound parent."
     }
+    $reminderResult = Invoke-JsonPost `
+        -Uri "$baseUrl/api/v1/notices/$($draftNotice.data.id)/remind" `
+        -Token $adminToken `
+        -Body @{}
+    if ($reminderResult.data.remindedCount -lt 1) {
+        throw "Manual unread reminder did not generate any recipient notifications."
+    }
+    $parentNotificationPage = Invoke-RestMethod `
+        -Method Get `
+        -Uri "$baseUrl/api/v1/notifications/my?page=1&size=50" `
+        -Headers @{ Authorization = "Bearer $parentToken" }
+    $reminderNotification = $parentNotificationPage.data.records |
+        Where-Object {
+            $_.noticeId -eq $draftNotice.data.id -and
+            $_.notificationType -eq "NOTICE_REMINDER"
+        } |
+        Select-Object -First 1
+    if (-not $reminderNotification) {
+        throw "Parent did not receive the notice reminder in the message center."
+    }
     $teacherAllNoticeStatus = Get-HttpStatus {
         Invoke-JsonPost `
-            -Uri "$baseUrl/api/notices" `
+            -Uri "$baseUrl/api/v1/notices" `
             -Token $teacherToken `
             -Body @{
                 title = "Forbidden all notice"
@@ -908,14 +1262,46 @@ try {
         throw "A teacher could publish an ALL notice."
     }
 
+    $expireNoticeSql = "UPDATE notice SET expires_at = DATE_SUB(NOW(), INTERVAL 1 HOUR), published_at = DATE_SUB(NOW(), INTERVAL 25 HOUR) WHERE id = $($gradeNotice.data.id)"
+    $expireNoticeExitCode = Invoke-NativeCommand `
+        -FilePath $mysql `
+        -Arguments @(
+            "--protocol=TCP",
+            "--host=127.0.0.1",
+            "--port=$mysqlPort",
+            "--user=root",
+            "--default-character-set=utf8mb4",
+            "home_school_platform",
+            "--execute=$expireNoticeSql"
+        )
+    if ($expireNoticeExitCode -ne 0) {
+        throw "Failed to prepare expired notice test data."
+    }
+    $studentVisibleAfterExpire = Invoke-RestMethod `
+        -Method Get `
+        -Uri "$baseUrl/api/v1/notices?page=1&size=20&keyword=$suffix" `
+        -Headers @{ Authorization = "Bearer $studentToken" }
+    if (@($studentVisibleAfterExpire.data.records | Where-Object { $_.id -eq $gradeNotice.data.id }).Count -ne 0) {
+        throw "An expired notice remained visible to students."
+    }
+    $lateWithdrawStatus = Get-HttpStatus {
+        Invoke-JsonPost `
+            -Uri "$baseUrl/api/v1/notices/$($gradeNotice.data.id)/withdraw" `
+            -Token $adminToken `
+            -Body @{}
+    }
+    if ($lateWithdrawStatus -ne 409) {
+        throw "A notice published more than 24 hours ago could still be withdrawn."
+    }
+
     Invoke-JsonPost `
-        -Uri "$baseUrl/api/notices/$($draftNotice.data.id)/withdraw" `
+        -Uri "$baseUrl/api/v1/notices/$($draftNotice.data.id)/withdraw" `
         -Token $adminToken `
         -Body @{} | Out-Null
     $withdrawnDetailStatus = Get-HttpStatus {
         Invoke-RestMethod `
             -Method Get `
-            -Uri "$baseUrl/api/notices/$($draftNotice.data.id)" `
+            -Uri "$baseUrl/api/v1/notices/$($draftNotice.data.id)" `
             -Headers @{ Authorization = "Bearer $studentToken" }
     }
     $withdrawnDownloadStatus = & curl.exe `
@@ -923,7 +1309,7 @@ try {
         --output NUL `
         --write-out "%{http_code}" `
         --header "Authorization: Bearer $studentToken" `
-        "$baseUrl/api/files/$($upload.data.id)/download"
+        "$baseUrl/api/v1/files/$($upload.data.id)/download"
     if ($withdrawnDetailStatus -ne 403 -or $withdrawnDownloadStatus -ne "403") {
         throw "Withdrawn notice visibility checks failed."
     }
@@ -940,41 +1326,51 @@ try {
         --request POST `
         --header "Authorization: Bearer $teacherToken" `
         --form "file=@$assignmentUploadSource;type=text/plain" `
-        "$baseUrl/api/files"
+        "$baseUrl/api/v1/files"
     if ($LASTEXITCODE -ne 0) {
         throw "Assignment attachment upload failed."
     }
     $assignmentUpload = $assignmentUploadRaw | ConvertFrom-Json
     $assignmentDraft = Invoke-JsonPost `
-        -Uri "$baseUrl/api/assignments" `
+        -Uri "$baseUrl/api/v1/assignments" `
         -Token $teacherToken `
         -Body @{
             title = "AssignmentSmoke$suffix"
-            content = "Complete the smoke assignment and submit a file."
+            content = "<h2>Complete the smoke assignment</h2><p>Submit a file.</p><script>alert('x')</script>"
+            assignmentType = "WRITTEN"
             classId = 1
             subjectId = 2
             deadline = $deadline
+            lateSubmitHours = 12
             maxScore = 100
             attachmentIds = @($assignmentUpload.data.id)
         }
     Invoke-JsonPost `
-        -Uri "$baseUrl/api/assignments/$($assignmentDraft.data.id)/publish" `
+        -Uri "$baseUrl/api/v1/assignments/$($assignmentDraft.data.id)/publish" `
         -Token $teacherToken `
         -Body @{} | Out-Null
 
     $studentAssignment = Invoke-RestMethod `
         -Method Get `
-        -Uri "$baseUrl/api/assignments/$($assignmentDraft.data.id)" `
+        -Uri "$baseUrl/api/v1/assignments/$($assignmentDraft.data.id)" `
         -Headers @{ Authorization = "Bearer $studentToken" }
-    if ($studentAssignment.data.submissionStatus -ne "UNSUBMITTED") {
-        throw "A new assignment was not initially unsubmitted."
+    $assignmentEnhancementFailed = (
+        $studentAssignment.data.submissionStatus -ne "UNSUBMITTED" -or
+        $studentAssignment.data.assignmentType -ne "WRITTEN" -or
+        $studentAssignment.data.lateSubmitHours -ne 12 -or
+        -not $studentAssignment.data.content.Contains("<h2>") -or
+        $studentAssignment.data.content.Contains("<script") -or
+        $studentAssignment.data.content.Contains("alert(")
+    )
+    if ($assignmentEnhancementFailed) {
+        throw "Assignment type, late window, or rich-text sanitization was incorrect."
     }
     $assignmentDownloadStatus = & curl.exe `
         --silent `
         --output NUL `
         --write-out "%{http_code}" `
         --header "Authorization: Bearer $studentToken" `
-        "$baseUrl/api/files/$($assignmentUpload.data.id)/download"
+        "$baseUrl/api/v1/files/$($assignmentUpload.data.id)/download"
     if ($assignmentDownloadStatus -ne "200") {
         throw "An authorized student could not download the assignment attachment."
     }
@@ -990,13 +1386,13 @@ try {
         --request POST `
         --header "Authorization: Bearer $studentToken" `
         --form "file=@$submissionUploadSource;type=text/plain" `
-        "$baseUrl/api/files"
+        "$baseUrl/api/v1/files"
     if ($LASTEXITCODE -ne 0) {
         throw "Student submission attachment upload failed."
     }
     $submissionUpload = $submissionUploadRaw | ConvertFrom-Json
     $submissionResult = Invoke-JsonPost `
-        -Uri "$baseUrl/api/assignments/$($assignmentDraft.data.id)/submission" `
+        -Uri "$baseUrl/api/v1/assignments/$($assignmentDraft.data.id)/submission" `
         -Token $studentToken `
         -Body @{
             content = "Student smoke submission."
@@ -1006,7 +1402,7 @@ try {
 
     $submissionPage = Invoke-RestMethod `
         -Method Get `
-        -Uri "$baseUrl/api/assignments/$($assignmentDraft.data.id)/submissions?page=1&size=20" `
+        -Uri "$baseUrl/api/v1/assignments/$($assignmentDraft.data.id)/submissions?page=1&size=20" `
         -Headers @{ Authorization = "Bearer $teacherToken" }
     if ($submissionPage.data.total -lt 1) {
         throw "Teacher submission list did not return the submitted student."
@@ -1016,14 +1412,14 @@ try {
         --output NUL `
         --write-out "%{http_code}" `
         --header "Authorization: Bearer $parentToken" `
-        "$baseUrl/api/files/$($submissionUpload.data.id)/download"
+        "$baseUrl/api/v1/files/$($submissionUpload.data.id)/download"
     if ($parentSubmissionDownloadStatus -ne "200") {
         throw "A bound parent could not download the child's submission attachment."
     }
 
     $overMaxGradeStatus = Get-HttpStatus {
         Invoke-JsonPost `
-            -Uri "$baseUrl/api/submissions/$submissionId/grade" `
+            -Uri "$baseUrl/api/v1/submissions/$submissionId/grade" `
             -Token $teacherToken `
             -Body @{ score = 101; comment = "Invalid score" }
     }
@@ -1031,12 +1427,12 @@ try {
         throw "An over-max assignment score was not rejected."
     }
     Invoke-JsonPost `
-        -Uri "$baseUrl/api/submissions/$submissionId/grade" `
+        -Uri "$baseUrl/api/v1/submissions/$submissionId/grade" `
         -Token $teacherToken `
         -Body @{ score = 95; comment = "Well done." } | Out-Null
     $gradedDetail = Invoke-RestMethod `
         -Method Get `
-        -Uri "$baseUrl/api/assignments/$($assignmentDraft.data.id)" `
+        -Uri "$baseUrl/api/v1/assignments/$($assignmentDraft.data.id)" `
         -Headers @{ Authorization = "Bearer $studentToken" }
     $gradeCheckFailed = (
         $gradedDetail.data.submissionStatus -ne "GRADED" -or
@@ -1047,7 +1443,7 @@ try {
     }
     $parentAssignments = Invoke-RestMethod `
         -Method Get `
-        -Uri "$baseUrl/api/assignments?page=1&size=20&studentId=1&keyword=$suffix" `
+        -Uri "$baseUrl/api/v1/assignments?page=1&size=20&studentId=1&keyword=$suffix" `
         -Headers @{ Authorization = "Bearer $parentToken" }
     $parentAssignmentCheckFailed = (
         $parentAssignments.data.total -lt 1 -or
@@ -1059,7 +1455,7 @@ try {
     $unboundChildStatus = Get-HttpStatus {
         Invoke-RestMethod `
             -Method Get `
-            -Uri "$baseUrl/api/assignments?page=1&size=20&studentId=999" `
+            -Uri "$baseUrl/api/v1/assignments?page=1&size=20&studentId=999" `
             -Headers @{ Authorization = "Bearer $parentToken" }
     }
     if ($unboundChildStatus -ne 403) {
@@ -1067,11 +1463,11 @@ try {
     }
 
     Invoke-JsonPost `
-        -Uri "$baseUrl/api/submissions/$submissionId/return" `
+        -Uri "$baseUrl/api/v1/submissions/$submissionId/return" `
         -Token $teacherToken `
         -Body @{ reason = "Please add more detail." } | Out-Null
     Invoke-JsonPost `
-        -Uri "$baseUrl/api/assignments/$($assignmentDraft.data.id)/submission" `
+        -Uri "$baseUrl/api/v1/assignments/$($assignmentDraft.data.id)/submission" `
         -Token $studentToken `
         -Body @{
             content = "Student resubmission with more detail."
@@ -1079,7 +1475,7 @@ try {
         } | Out-Null
     $resubmittedDetail = Invoke-RestMethod `
         -Method Get `
-        -Uri "$baseUrl/api/assignments/$($assignmentDraft.data.id)" `
+        -Uri "$baseUrl/api/v1/assignments/$($assignmentDraft.data.id)" `
         -Headers @{ Authorization = "Bearer $studentToken" }
     $resubmissionCheckFailed = (
         $resubmittedDetail.data.submissionStatus -ne "SUBMITTED" -or
@@ -1089,9 +1485,130 @@ try {
         throw "Returned assignment resubmission failed."
     }
 
+    $batchGradeCount = (
+        Invoke-JsonPost `
+            -Uri "$baseUrl/api/v1/submissions/batch-grade" `
+            -Token $teacherToken `
+            -Body @{
+                assignmentId = $assignmentDraft.data.id
+                records = @(
+                    @{
+                        submissionId = $submissionId
+                        score = 88
+                        comment = "Batch grading smoke comment."
+                    }
+                )
+            }
+    ).data
+    $batchGradedDetail = Invoke-RestMethod `
+        -Method Get `
+        -Uri "$baseUrl/api/v1/assignments/$($assignmentDraft.data.id)" `
+        -Headers @{ Authorization = "Bearer $studentToken" }
+    $batchGradeFailed = (
+        $batchGradeCount -ne 1 -or
+        $batchGradedDetail.data.submissionStatus -ne "GRADED" -or
+        [decimal]$batchGradedDetail.data.score -ne 88 -or
+        $batchGradedDetail.data.teacherComment -ne "Batch grading smoke comment."
+    )
+    if ($batchGradeFailed) {
+        throw "Assignment batch grading failed."
+    }
+
+    $lateDraft = Invoke-JsonPost `
+        -Uri "$baseUrl/api/v1/assignments" `
+        -Token $teacherToken `
+        -Body @{
+            title = "LateAssignmentSmoke$suffix"
+            content = "This assignment tests the late-submission window."
+            assignmentType = "ORAL"
+            classId = 1
+            subjectId = 2
+            deadline = $deadline
+            lateSubmitHours = 2
+            maxScore = 100
+            attachmentIds = @()
+        }
+    Invoke-JsonPost `
+        -Uri "$baseUrl/api/v1/assignments/$($lateDraft.data.id)/publish" `
+        -Token $teacherToken `
+        -Body @{} | Out-Null
+    $backdateOneHourExitCode = Invoke-NativeCommand `
+        -FilePath $mysql `
+        -Arguments @(
+            "--protocol=TCP",
+            "--host=127.0.0.1",
+            "--port=$mysqlPort",
+            "--user=root",
+            "home_school_platform",
+            "--execute=UPDATE assignment SET deadline = DATE_SUB(NOW(), INTERVAL 1 HOUR) WHERE id = $($lateDraft.data.id)"
+        )
+    if ($backdateOneHourExitCode -ne 0) {
+        throw "Failed to backdate the assignment for late-submission testing."
+    }
+    $lateSubmission = Invoke-JsonPost `
+        -Uri "$baseUrl/api/v1/assignments/$($lateDraft.data.id)/submission" `
+        -Token $studentToken `
+        -Body @{
+            content = "Submitted during the late-submission grace period."
+            attachmentIds = @()
+        }
+    $lateSubmissionId = $lateSubmission.data.submissionId
+    $lateDetail = Invoke-RestMethod `
+        -Method Get `
+        -Uri "$baseUrl/api/v1/assignments/$($lateDraft.data.id)" `
+        -Headers @{ Authorization = "Bearer $studentToken" }
+    $lateSubmissionPage = Invoke-RestMethod `
+        -Method Get `
+        -Uri "$baseUrl/api/v1/assignments/$($lateDraft.data.id)/submissions?page=1&size=20&status=LATE" `
+        -Headers @{ Authorization = "Bearer $teacherToken" }
+    $lateManagePage = Invoke-RestMethod `
+        -Method Get `
+        -Uri "$baseUrl/api/v1/assignments/manage?page=1&size=20&keyword=LateAssignmentSmoke$suffix" `
+        -Headers @{ Authorization = "Bearer $teacherToken" }
+    $lateSubmissionVisible = @(
+        $lateSubmissionPage.data.records |
+            Where-Object { $_.submissionId -eq $lateSubmissionId -and $_.status -eq "LATE" }
+    ).Count -eq 1
+    $lateManageVisible = @(
+        $lateManagePage.data.records |
+            Where-Object { $_.id -eq $lateDraft.data.id -and $_.lateCount -ge 1 }
+    ).Count -eq 1
+    if (
+        $lateDetail.data.submissionStatus -ne "LATE" -or
+        -not $lateSubmissionVisible -or
+        -not $lateManageVisible
+    ) {
+        throw "Late assignment submission, filtering, or summary count failed."
+    }
+    $backdateExpiredExitCode = Invoke-NativeCommand `
+        -FilePath $mysql `
+        -Arguments @(
+            "--protocol=TCP",
+            "--host=127.0.0.1",
+            "--port=$mysqlPort",
+            "--user=root",
+            "home_school_platform",
+            "--execute=UPDATE assignment SET deadline = DATE_SUB(NOW(), INTERVAL 3 HOUR) WHERE id = $($lateDraft.data.id)"
+        )
+    if ($backdateExpiredExitCode -ne 0) {
+        throw "Failed to expire the assignment late-submission window."
+    }
+    $expiredLateStatus = Get-HttpStatus {
+        Invoke-JsonPost `
+            -Uri "$baseUrl/api/v1/assignments/$($lateDraft.data.id)/submission" `
+            -Token $studentToken `
+            -Body @{
+                content = "This submission is after the late deadline."
+                attachmentIds = @()
+            }
+    }
+    if ($expiredLateStatus -ne 409) {
+        throw "A submission after the late window was not rejected."
+    }
+
     $teacherOutsideClassStatus = Get-HttpStatus {
         Invoke-JsonPost `
-            -Uri "$baseUrl/api/assignments" `
+            -Uri "$baseUrl/api/v1/assignments" `
             -Token $teacherToken `
             -Body @{
                 title = "Forbidden class assignment"
@@ -1108,14 +1625,14 @@ try {
 
     $examPage = Invoke-RestMethod `
         -Method Get `
-        -Uri "$baseUrl/api/admin/exams?page=1&size=20" `
+        -Uri "$baseUrl/api/v1/admin/exams?page=1&size=20" `
         -Headers $adminHeaders
     if ($examPage.data.total -lt 1) {
         throw "Examination page did not return seeded data."
     }
 
     $smokeSubject = Invoke-JsonPost `
-        -Uri "$baseUrl/api/admin/subjects" `
+        -Uri "$baseUrl/api/v1/admin/subjects" `
         -Token $adminToken `
         -Body @{
             subjectCode = "SMOKE$suffix"
@@ -1125,7 +1642,7 @@ try {
             status = "ENABLED"
         }
     Invoke-JsonPut `
-        -Uri "$baseUrl/api/admin/subjects/$($smokeSubject.data.id)" `
+        -Uri "$baseUrl/api/v1/admin/subjects/$($smokeSubject.data.id)" `
         -Token $adminToken `
         -Body @{
             subjectCode = "SMOKE$suffix"
@@ -1135,11 +1652,11 @@ try {
             status = "ENABLED"
         } | Out-Null
     Invoke-Delete `
-        -Uri "$baseUrl/api/admin/subjects/$($smokeSubject.data.id)" `
+        -Uri "$baseUrl/api/v1/admin/subjects/$($smokeSubject.data.id)" `
         -Token $adminToken | Out-Null
 
     $smokeExam = Invoke-JsonPost `
-        -Uri "$baseUrl/api/admin/exams" `
+        -Uri "$baseUrl/api/v1/admin/exams" `
         -Token $adminToken `
         -Body @{
             name = "ScoreExam$suffix"
@@ -1153,7 +1670,7 @@ try {
         }
     $workspaceOptions = Invoke-RestMethod `
         -Method Get `
-        -Uri "$baseUrl/api/scores/workspace-options" `
+        -Uri "$baseUrl/api/v1/scores/workspace-options" `
         -Headers @{ Authorization = "Bearer $teacherToken" }
     $matchingExam = $workspaceOptions.data.exams |
         Where-Object { $_.id -eq $smokeExam.data.id } |
@@ -1162,52 +1679,84 @@ try {
         throw "Teacher score workspace did not include the assigned-class exam."
     }
 
+    $scoreRoster = Invoke-RestMethod `
+        -Method Get `
+        -Uri "$baseUrl/api/v1/scores/entry?examId=$($smokeExam.data.id)&classId=1&subjectId=2" `
+        -Headers @{ Authorization = "Bearer $teacherToken" }
+    $scoreRecords = @()
+    for ($index = 0; $index -lt $scoreRoster.data.Count; $index++) {
+        $rosterStudent = $scoreRoster.data[$index]
+        $initialScore = if ($rosterStudent.studentId -eq 1) {
+            130
+        } else {
+            100 + ($index % 30)
+        }
+        $scoreRecords += @{
+            studentId = $rosterStudent.studentId
+            score = $initialScore
+            absent = $false
+            remark = "Roster score"
+        }
+    }
     $scoreBatch = @{
         examId = $smokeExam.data.id
         classId = 1
         subjectId = 2
-        records = @(
-            @{
-                studentId = 1
-                score = 130
-                absent = $false
-                remark = "First score"
-            }
-        )
+        changeReason = "阶段性成绩录入"
+        records = $scoreRecords
     }
     Invoke-JsonPut `
-        -Uri "$baseUrl/api/scores/batch" `
+        -Uri "$baseUrl/api/v1/scores/batch" `
         -Token $teacherToken `
         -Body $scoreBatch | Out-Null
-    $scoreBatch.records[0].score = 135
-    $scoreBatch.records[0].remark = "Updated score"
+    $studentScoreRecord = $scoreBatch.records |
+        Where-Object { $_.studentId -eq 1 } |
+        Select-Object -First 1
+    $studentScoreRecord.score = 135
+    $studentScoreRecord.remark = "Updated score"
+    $scoreBatch.changeReason = "复核后调整"
     Invoke-JsonPut `
-        -Uri "$baseUrl/api/scores/batch" `
+        -Uri "$baseUrl/api/v1/scores/batch" `
         -Token $teacherToken `
         -Body $scoreBatch | Out-Null
 
     $entryRows = Invoke-RestMethod `
         -Method Get `
-        -Uri "$baseUrl/api/scores/entry?examId=$($smokeExam.data.id)&classId=1&subjectId=2" `
+        -Uri "$baseUrl/api/v1/scores/entry?examId=$($smokeExam.data.id)&classId=1&subjectId=2" `
         -Headers @{ Authorization = "Bearer $teacherToken" }
     $studentScore = $entryRows.data |
         Where-Object { $_.studentId -eq 1 } |
         Select-Object -First 1
-    if (-not $studentScore -or [decimal]$studentScore.score -ne 135) {
-        throw "Score unique upsert did not preserve the latest value."
+    if (
+        -not $studentScore -or
+        [decimal]$studentScore.score -ne 135 -or
+        [int]$studentScore.classRank -lt 1
+    ) {
+        throw "Score unique upsert or class rank was incorrect."
     }
 
     $statistics = Invoke-RestMethod `
         -Method Get `
-        -Uri "$baseUrl/api/scores/statistics?examId=$($smokeExam.data.id)&classId=1&subjectId=2" `
+        -Uri "$baseUrl/api/v1/scores/statistics?examId=$($smokeExam.data.id)&classId=1&subjectId=2" `
         -Headers @{ Authorization = "Bearer $teacherToken" }
-    if ([decimal]$statistics.data.averageScore -ne 135) {
+    $expectedAverage = (
+        $scoreBatch.records |
+            ForEach-Object { [decimal]$_.score } |
+            Measure-Object -Average
+    ).Average
+    if (
+        [math]::Abs([decimal]$statistics.data.averageScore - [decimal]$expectedAverage) -gt 0.01 -or
+        $statistics.data.releaseStatus -ne "UNPUBLISHED" -or
+        @($statistics.data.distribution).Count -ne 5 -or
+        $null -eq $statistics.data.passRate -or
+        $null -eq $statistics.data.excellentRate
+    ) {
         throw "Class score statistics were incorrect."
     }
 
     $invalidScoreStatus = Get-HttpStatus {
         Invoke-JsonPut `
-            -Uri "$baseUrl/api/scores/batch" `
+            -Uri "$baseUrl/api/v1/scores/batch" `
             -Token $teacherToken `
             -Body @{
                 examId = $smokeExam.data.id
@@ -1228,26 +1777,173 @@ try {
     $untaughtSubjectStatus = Get-HttpStatus {
         Invoke-RestMethod `
             -Method Get `
-            -Uri "$baseUrl/api/scores/entry?examId=$($smokeExam.data.id)&classId=1&subjectId=1" `
+            -Uri "$baseUrl/api/v1/scores/entry?examId=$($smokeExam.data.id)&classId=1&subjectId=1" `
             -Headers @{ Authorization = "Bearer $teacherToken" }
     }
     if ($untaughtSubjectStatus -ne 403) {
         throw "A teacher accessed score entry for an untaught subject."
     }
 
+    $scoreTemplateSource = Join-Path $runRoot "score-import-template.xlsx"
+    $scoreTemplateStatus = & curl.exe `
+        --silent `
+        --show-error `
+        --output $scoreTemplateSource `
+        --write-out "%{http_code}" `
+        --header "Authorization: Bearer $teacherToken" `
+        "$baseUrl/api/v1/scores/import-template?examId=$($smokeExam.data.id)&classId=1&subjectId=2"
+    $scoreTemplateBytes = [IO.File]::ReadAllBytes($scoreTemplateSource)
+    $scoreTemplateFailed = (
+        $scoreTemplateStatus -ne "200" -or
+        $scoreTemplateBytes.Length -lt 200 -or
+        $scoreTemplateBytes[0] -ne 0x50 -or
+        $scoreTemplateBytes[1] -ne 0x4B
+    )
+    if ($scoreTemplateFailed) {
+        throw "The score import template was not a valid XLSX file."
+    }
+
+    $scoreImportStudent = $scoreRoster.data |
+        Where-Object { $_.studentId -eq 1 } |
+        Select-Object -First 1
+    $scoreImportSource = Join-Path $runRoot "score-import.csv"
+    $scoreCsv = "学号,姓名,分数,是否缺考,备注`n" +
+        "$($scoreImportStudent.studentNo),导入学生,137,否,CSV import"
+    [IO.File]::WriteAllText($scoreImportSource, $scoreCsv, [Text.Encoding]::UTF8)
+    $scoreImportRaw = & curl.exe `
+        --silent `
+        --show-error `
+        --request POST `
+        --header "Authorization: Bearer $teacherToken" `
+        --form "file=@$scoreImportSource;type=text/csv" `
+        "$baseUrl/api/v1/scores/import?examId=$($smokeExam.data.id)&classId=1&subjectId=2"
+    if ($LASTEXITCODE -ne 0) {
+        throw "Score import request failed."
+    }
+    $scoreImportResult = $scoreImportRaw | ConvertFrom-Json
+    if (
+        $scoreImportResult.code -ne 0 -or
+        -not $scoreImportResult.data.imported -or
+        $scoreImportResult.data.successCount -ne 1
+    ) {
+        throw "Valid score CSV rows were not imported atomically."
+    }
+    $invalidScoreImportSource = Join-Path $runRoot "score-import-invalid.csv"
+    $invalidScoreCsv = "学号,姓名,分数,是否缺考,备注`n" +
+        "$($scoreImportStudent.studentNo),有效行,139,否,ShouldRollback`n" +
+        "UNKNOWN_SCORE_STUDENT,无效行,120,否,InvalidStudent"
+    [IO.File]::WriteAllText(
+        $invalidScoreImportSource,
+        $invalidScoreCsv,
+        [Text.Encoding]::UTF8)
+    $invalidScoreImportRaw = & curl.exe `
+        --silent `
+        --show-error `
+        --request POST `
+        --header "Authorization: Bearer $teacherToken" `
+        --form "file=@$invalidScoreImportSource;type=text/csv" `
+        "$baseUrl/api/v1/scores/import?examId=$($smokeExam.data.id)&classId=1&subjectId=2"
+    if ($LASTEXITCODE -ne 0) {
+        throw "Invalid score import request failed unexpectedly."
+    }
+    $invalidScoreImportResult = $invalidScoreImportRaw | ConvertFrom-Json
+    if (
+        $invalidScoreImportResult.code -ne 0 -or
+        $invalidScoreImportResult.data.imported -or
+        $invalidScoreImportResult.data.failureCount -lt 1
+    ) {
+        throw "A score import with an invalid student was not rejected as a whole batch."
+    }
+    $scoreAfterInvalidImport = Invoke-RestMethod `
+        -Method Get `
+        -Uri "$baseUrl/api/v1/scores/entry?examId=$($smokeExam.data.id)&classId=1&subjectId=2" `
+        -Headers @{ Authorization = "Bearer $teacherToken" }
+    $importedStudentScore = $scoreAfterInvalidImport.data |
+        Where-Object { $_.studentId -eq 1 } |
+        Select-Object -First 1
+    if ([decimal]$importedStudentScore.score -ne 137) {
+        throw "A failed score import partially changed a valid row."
+    }
+
+    $scoreExportSource = Join-Path $runRoot "score-export.xlsx"
+    $scoreExportStatus = & curl.exe `
+        --silent `
+        --show-error `
+        --output $scoreExportSource `
+        --write-out "%{http_code}" `
+        --header "Authorization: Bearer $teacherToken" `
+        "$baseUrl/api/v1/scores/export?examId=$($smokeExam.data.id)&classId=1"
+    $scoreExportBytes = [IO.File]::ReadAllBytes($scoreExportSource)
+    if (
+        $scoreExportStatus -ne "200" -or
+        $scoreExportBytes.Length -lt 200 -or
+        $scoreExportBytes[0] -ne 0x50 -or
+        $scoreExportBytes[1] -ne 0x4B
+    ) {
+        throw "The class score export was not a valid XLSX file."
+    }
+
+    $hiddenScoreReport = Invoke-RestMethod `
+        -Method Get `
+        -Uri "$baseUrl/api/v1/scores/report" `
+        -Headers @{ Authorization = "Bearer $studentToken" }
+    $hiddenSmokeScore = $hiddenScoreReport.data.items |
+        Where-Object { $_.examId -eq $smokeExam.data.id -and $_.subjectId -eq 2 } |
+        Select-Object -First 1
+    if ($hiddenSmokeScore) {
+        throw "Unpublished scores were visible to the student."
+    }
+
+    $publishScoreResult = Invoke-JsonPost `
+        -Uri "$baseUrl/api/v1/scores/publish" `
+        -Token $teacherToken `
+        -Body @{
+            examId = $smokeExam.data.id
+            classId = 1
+            subjectId = 2
+        }
+    if ($publishScoreResult.data.notifiedCount -lt 1) {
+        throw "Publishing scores did not notify students or parents."
+    }
+    $publishedStatistics = Invoke-RestMethod `
+        -Method Get `
+        -Uri "$baseUrl/api/v1/scores/statistics?examId=$($smokeExam.data.id)&classId=1&subjectId=2" `
+        -Headers @{ Authorization = "Bearer $teacherToken" }
+    if ($publishedStatistics.data.releaseStatus -ne "PUBLISHED") {
+        throw "Published score statistics did not expose the published state."
+    }
+
     $studentScoreReport = Invoke-RestMethod `
         -Method Get `
-        -Uri "$baseUrl/api/scores/report" `
+        -Uri "$baseUrl/api/v1/scores/report" `
         -Headers @{ Authorization = "Bearer $studentToken" }
     $reportedScore = $studentScoreReport.data.items |
         Where-Object { $_.examId -eq $smokeExam.data.id -and $_.subjectId -eq 2 } |
         Select-Object -First 1
-    if (-not $reportedScore -or [decimal]$reportedScore.score -ne 135) {
-        throw "Student score report did not contain the saved score."
+    if (
+        -not $reportedScore -or
+        [decimal]$reportedScore.score -ne 137 -or
+        [int]$reportedScore.classRank -lt 1 -or
+        [int]$reportedScore.classSize -ne $scoreRoster.data.Count
+    ) {
+        throw "Student score report did not contain the published score or class rank."
+    }
+    $studentNotifications = Invoke-RestMethod `
+        -Method Get `
+        -Uri "$baseUrl/api/v1/notifications/my?page=1&size=50" `
+        -Headers @{ Authorization = "Bearer $studentToken" }
+    $scoreReleaseNotice = $studentNotifications.data.records |
+        Where-Object {
+            $_.notificationType -eq "SCORE_RELEASE" -and
+            $_.title -eq "考试成绩已发布"
+        } |
+        Select-Object -First 1
+    if (-not $scoreReleaseNotice) {
+        throw "The score release notification was not delivered to the student."
     }
     $parentScoreReport = Invoke-RestMethod `
         -Method Get `
-        -Uri "$baseUrl/api/scores/report?studentId=1" `
+        -Uri "$baseUrl/api/v1/scores/report?studentId=1" `
         -Headers @{ Authorization = "Bearer $parentToken" }
     $parentScoreReportFailed = (
         $parentScoreReport.data.studentId -ne 1 -or
@@ -1259,20 +1955,258 @@ try {
     $unboundScoreReportStatus = Get-HttpStatus {
         Invoke-RestMethod `
             -Method Get `
-            -Uri "$baseUrl/api/scores/report?studentId=999" `
+            -Uri "$baseUrl/api/v1/scores/report?studentId=999" `
             -Headers @{ Authorization = "Bearer $parentToken" }
     }
     if ($unboundScoreReportStatus -ne 403) {
         throw "A parent accessed an unbound child's score report."
     }
 
+    $teacherPublishedEditStatus = Get-HttpStatus {
+        Invoke-JsonPut `
+            -Uri "$baseUrl/api/v1/scores/batch" `
+            -Token $teacherToken `
+            -Body @{
+                examId = $smokeExam.data.id
+                classId = 1
+                subjectId = 2
+                changeReason = "Unauthorized post-publish edit"
+                records = @(
+                    @{
+                        studentId = 1
+                        score = 138
+                        absent = $false
+                        remark = "Unauthorized"
+                    }
+                )
+            }
+    }
+    if ($teacherPublishedEditStatus -ne 409) {
+        throw "A teacher modified a published score without administrator authorization."
+    }
+    Invoke-JsonPut `
+        -Uri "$baseUrl/api/v1/scores/batch" `
+        -Token $adminToken `
+        -Body @{
+            examId = $smokeExam.data.id
+            classId = 1
+            subjectId = 2
+            changeReason = "管理员复核后更正"
+            records = @(
+                @{
+                    studentId = 1
+                    score = 138
+                    absent = $false
+                    remark = "Administrator corrected"
+                }
+            )
+        } | Out-Null
+    $scoreHistory = Invoke-RestMethod `
+        -Method Get `
+        -Uri "$baseUrl/api/v1/scores/history?examId=$($smokeExam.data.id)&classId=1&subjectId=2" `
+        -Headers @{ Authorization = "Bearer $teacherToken" }
+    $latestScoreHistory = $scoreHistory.data |
+        Where-Object { $_.studentId -eq 1 } |
+        Select-Object -First 1
+    if (
+        -not $latestScoreHistory -or
+        [decimal]$latestScoreHistory.newScore -ne 138 -or
+        $latestScoreHistory.changeReason -ne "管理员复核后更正"
+    ) {
+        throw "Published score modification history was incorrect."
+    }
+
+    Invoke-JsonPost `
+        -Uri "$baseUrl/api/v1/scores/withdraw" `
+        -Token $adminToken `
+        -Body @{
+            examId = $smokeExam.data.id
+            classId = 1
+            subjectId = 2
+        } | Out-Null
+    $withdrawnScoreReport = Invoke-RestMethod `
+        -Method Get `
+        -Uri "$baseUrl/api/v1/scores/report" `
+        -Headers @{ Authorization = "Bearer $studentToken" }
+    $withdrawnSmokeScore = $withdrawnScoreReport.data.items |
+        Where-Object { $_.examId -eq $smokeExam.data.id -and $_.subjectId -eq 2 } |
+        Select-Object -First 1
+    if ($withdrawnSmokeScore) {
+        throw "Withdrawn scores remained visible to the student."
+    }
+    Invoke-JsonPost `
+        -Uri "$baseUrl/api/v1/scores/publish" `
+        -Token $adminToken `
+        -Body @{
+            examId = $smokeExam.data.id
+            classId = 1
+            subjectId = 2
+        } | Out-Null
+
     $deleteExamWithScoreStatus = Get-HttpStatus {
         Invoke-Delete `
-            -Uri "$baseUrl/api/admin/exams/$($smokeExam.data.id)" `
+            -Uri "$baseUrl/api/v1/admin/exams/$($smokeExam.data.id)" `
             -Token $adminToken
     }
     if ($deleteExamWithScoreStatus -ne 409) {
         throw "An examination with scores could be deleted."
+    }
+
+    $attendanceDate = (Get-Date).ToString("yyyy-MM-dd")
+    $attendanceMonth = $attendanceDate.Substring(0, 7)
+    $attendanceClasses = Invoke-RestMethod `
+        -Method Get `
+        -Uri "$baseUrl/api/v1/attendance/classes" `
+        -Headers @{ Authorization = "Bearer $teacherToken" }
+    $homeroomClass = $attendanceClasses.data |
+        Where-Object { $_.id -eq 1 } |
+        Select-Object -First 1
+    if (-not $homeroomClass) {
+        throw "Homeroom teacher attendance class options were incomplete."
+    }
+    $attendanceRoster = Invoke-RestMethod `
+        -Method Get `
+        -Uri "$baseUrl/api/v1/attendance/entry?classId=1&attendanceDate=$attendanceDate" `
+        -Headers @{ Authorization = "Bearer $teacherToken" }
+    $attendanceRecords = @()
+    foreach ($rosterItem in $attendanceRoster.data) {
+        $attendanceStatus = if ($rosterItem.studentId -eq 1) {
+            "ABSENT"
+        } elseif ($rosterItem.studentId -eq 2) {
+            "LATE"
+        } elseif ($rosterItem.studentId -eq 3) {
+            "EARLY_LEAVE"
+        } else {
+            "NORMAL"
+        }
+        $attendanceRecord = @{
+            studentId = $rosterItem.studentId
+            status = $attendanceStatus
+            remark = $null
+        }
+        if ($attendanceStatus -ne "NORMAL") {
+            $attendanceRecord.remark = "Smoke attendance"
+        }
+        $attendanceRecords += $attendanceRecord
+    }
+    $attendanceSaveResult = Invoke-JsonPut `
+        -Uri "$baseUrl/api/v1/attendance/batch" `
+        -Token $teacherToken `
+        -Body @{
+            classId = 1
+            attendanceDate = $attendanceDate
+            records = $attendanceRecords
+        }
+    if ($attendanceSaveResult.data.notifiedParents -lt 1) {
+        throw "Attendance anomaly did not notify the bound parent."
+    }
+    $attendanceAfterSave = Invoke-RestMethod `
+        -Method Get `
+        -Uri "$baseUrl/api/v1/attendance/entry?classId=1&attendanceDate=$attendanceDate" `
+        -Headers @{ Authorization = "Bearer $teacherToken" }
+    $studentAttendance = $attendanceAfterSave.data |
+        Where-Object { $_.studentId -eq 1 } |
+        Select-Object -First 1
+    if (-not $studentAttendance.recorded -or $studentAttendance.status -ne "ABSENT") {
+        throw "Daily attendance registration did not persist correctly."
+    }
+
+    Invoke-JsonPut `
+        -Uri "$baseUrl/api/v1/attendance/batch" `
+        -Token $teacherToken `
+        -Body @{
+            classId = 1
+            attendanceDate = $attendanceDate
+            records = @(
+                @{
+                    studentId = 1
+                    status = "LATE"
+                    remark = "Same-day correction"
+                }
+            )
+        } | Out-Null
+    $attendanceAfterCorrection = Invoke-RestMethod `
+        -Method Get `
+        -Uri "$baseUrl/api/v1/attendance/entry?classId=1&attendanceDate=$attendanceDate" `
+        -Headers @{ Authorization = "Bearer $teacherToken" }
+    $correctedStudentAttendance = $attendanceAfterCorrection.data |
+        Where-Object { $_.studentId -eq 1 } |
+        Select-Object -First 1
+    if ($correctedStudentAttendance.status -ne "LATE") {
+        throw "Same-day attendance correction was not saved."
+    }
+
+    $lockedAttendanceStatus = Get-HttpStatus {
+        Invoke-JsonPut `
+            -Uri "$baseUrl/api/v1/attendance/batch" `
+            -Token $teacherToken `
+            -Body @{
+                classId = 1
+                attendanceDate = (Get-Date).AddDays(-1).ToString("yyyy-MM-dd")
+                records = @(
+                    @{
+                        studentId = 1
+                        status = "NORMAL"
+                        remark = "Historical change"
+                    }
+                )
+            }
+    }
+    if ($lockedAttendanceStatus -ne 409) {
+        throw "Previous-day attendance was not locked."
+    }
+
+    $attendanceMonthStart = "$attendanceMonth-01"
+    $attendanceSummary = Invoke-RestMethod `
+        -Method Get `
+        -Uri "$baseUrl/api/v1/attendance/class-summary?classId=1&fromDate=$attendanceMonthStart&toDate=$attendanceDate" `
+        -Headers @{ Authorization = "Bearer $teacherToken" }
+    $summaryStudent = $attendanceSummary.data |
+        Where-Object { $_.studentId -eq 1 } |
+        Select-Object -First 1
+    if (
+        -not $summaryStudent -or
+        $summaryStudent.recordedCount -lt 1 -or
+        $summaryStudent.lateCount -lt 1
+    ) {
+        throw "Class attendance monthly summary was incorrect."
+    }
+
+    $studentAttendanceMonth = Invoke-RestMethod `
+        -Method Get `
+        -Uri "$baseUrl/api/v1/attendance/monthly?month=$attendanceMonth" `
+        -Headers @{ Authorization = "Bearer $studentToken" }
+    $todayAttendance = $studentAttendanceMonth.data.days |
+        Where-Object { $_.date -eq $attendanceDate } |
+        Select-Object -First 1
+    if (-not $todayAttendance -or $todayAttendance.status -ne "LATE") {
+        throw "Student attendance calendar did not contain the current-day status."
+    }
+    $parentAttendanceMonth = Invoke-RestMethod `
+        -Method Get `
+        -Uri "$baseUrl/api/v1/attendance/monthly?studentId=1&month=$attendanceMonth" `
+        -Headers @{ Authorization = "Bearer $parentToken" }
+    if ($parentAttendanceMonth.data.studentId -ne 1) {
+        throw "Parent attendance calendar did not load the bound child."
+    }
+    $unboundAttendanceStatus = Get-HttpStatus {
+        Invoke-RestMethod `
+            -Method Get `
+            -Uri "$baseUrl/api/v1/attendance/monthly?studentId=999&month=$attendanceMonth" `
+            -Headers @{ Authorization = "Bearer $parentToken" }
+    }
+    if ($unboundAttendanceStatus -ne 403) {
+        throw "A parent viewed an unbound child's attendance."
+    }
+    $parentNotifications = Invoke-RestMethod `
+        -Method Get `
+        -Uri "$baseUrl/api/v1/notifications/my?page=1&size=50" `
+        -Headers @{ Authorization = "Bearer $parentToken" }
+    $attendanceAlert = $parentNotifications.data.records |
+        Where-Object { $_.notificationType -eq "ATTENDANCE_ALERT" } |
+        Select-Object -First 1
+    if (-not $attendanceAlert) {
+        throw "Attendance anomaly notification was not delivered to the parent."
     }
 
     $leaveStart = (Get-Date).Date.AddDays(60).AddHours(8)
@@ -1288,7 +2222,7 @@ try {
         --request POST `
         --header "Authorization: Bearer $studentToken" `
         --form "file=@$leaveProofSource;type=text/plain" `
-        "$baseUrl/api/files"
+        "$baseUrl/api/v1/files"
     $leaveProof = $leaveProofRaw | ConvertFrom-Json
     $leaveCreateBody = @{
         leaveType = "SICK"
@@ -1298,12 +2232,12 @@ try {
         attachmentIds = @($leaveProof.data.id)
     }
     $createdLeave = Invoke-JsonPost `
-        -Uri "$baseUrl/api/leaves" `
+        -Uri "$baseUrl/api/v1/leaves" `
         -Token $studentToken `
         -Body $leaveCreateBody
     $overlapLeaveStatus = Get-HttpStatus {
         Invoke-JsonPost `
-            -Uri "$baseUrl/api/leaves" `
+            -Uri "$baseUrl/api/v1/leaves" `
             -Token $studentToken `
             -Body @{
                 leaveType = "OTHER"
@@ -1318,7 +2252,7 @@ try {
 
     $leaveApprovalPage = Invoke-RestMethod `
         -Method Get `
-        -Uri "$baseUrl/api/leaves/approval?page=1&size=20&status=PENDING" `
+        -Uri "$baseUrl/api/v1/leaves/approval?page=1&size=20&status=PENDING" `
         -Headers @{ Authorization = "Bearer $teacherToken" }
     $createdLeaveVisible = $leaveApprovalPage.data.records |
         Where-Object { $_.id -eq $createdLeave.data.id } |
@@ -1328,15 +2262,15 @@ try {
     }
 
     $otherTeacherLogin = Invoke-JsonPost `
-        -Uri "$baseUrl/api/auth/login" `
+        -Uri "$baseUrl/api/v1/auth/login" `
         -Body @{
             username = "teacher_smoke_$suffix"
-            password = "SmokeTeacher1"
+            password = $teacherSmokePassword
         }
     $otherTeacherToken = $otherTeacherLogin.data.token
     $otherTeacherApprovalStatus = Get-HttpStatus {
         Invoke-JsonPost `
-            -Uri "$baseUrl/api/leaves/$($createdLeave.data.id)/decision" `
+            -Uri "$baseUrl/api/v1/leaves/$($createdLeave.data.id)/decision" `
             -Token $otherTeacherToken `
             -Body @{
                 decision = "APPROVED"
@@ -1348,15 +2282,27 @@ try {
     }
 
     Invoke-JsonPost `
-        -Uri "$baseUrl/api/leaves/$($createdLeave.data.id)/decision" `
+        -Uri "$baseUrl/api/v1/leaves/$($createdLeave.data.id)/decision" `
         -Token $teacherToken `
         -Body @{
             decision = "APPROVED"
             opinion = "Approved for medical treatment."
         } | Out-Null
+    $leaveAttendanceMonth = $leaveStart.ToString("yyyy-MM")
+    $leaveAttendanceDate = $leaveStart.ToString("yyyy-MM-dd")
+    $leaveAttendanceCalendar = Invoke-RestMethod `
+        -Method Get `
+        -Uri "$baseUrl/api/v1/attendance/monthly?month=$leaveAttendanceMonth" `
+        -Headers @{ Authorization = "Bearer $studentToken" }
+    $leaveAttendanceDay = $leaveAttendanceCalendar.data.days |
+        Where-Object { $_.date -eq $leaveAttendanceDate } |
+        Select-Object -First 1
+    if (-not $leaveAttendanceDay -or $leaveAttendanceDay.status -ne "LEAVE") {
+        throw "Approved leave was not synchronized to attendance."
+    }
     $repeatDecisionStatus = Get-HttpStatus {
         Invoke-JsonPost `
-            -Uri "$baseUrl/api/leaves/$($createdLeave.data.id)/decision" `
+            -Uri "$baseUrl/api/v1/leaves/$($createdLeave.data.id)/decision" `
             -Token $teacherToken `
             -Body @{
                 decision = "REJECTED"
@@ -1369,14 +2315,14 @@ try {
 
     $studentLeaveDetail = Invoke-RestMethod `
         -Method Get `
-        -Uri "$baseUrl/api/leaves/$($createdLeave.data.id)" `
+        -Uri "$baseUrl/api/v1/leaves/$($createdLeave.data.id)" `
         -Headers @{ Authorization = "Bearer $studentToken" }
     if ($studentLeaveDetail.data.status -ne "APPROVED") {
         throw "Student could not see the approved leave status."
     }
     $parentLeavePage = Invoke-RestMethod `
         -Method Get `
-        -Uri "$baseUrl/api/leaves?page=1&size=20&studentId=1" `
+        -Uri "$baseUrl/api/v1/leaves?page=1&size=20&studentId=1" `
         -Headers @{ Authorization = "Bearer $parentToken" }
     if ($parentLeavePage.data.total -lt 1) {
         throw "Parent leave history was empty."
@@ -1386,7 +2332,7 @@ try {
         --output NUL `
         --write-out "%{http_code}" `
         --header "Authorization: Bearer $parentToken" `
-        "$baseUrl/api/files/$($leaveProof.data.id)/download"
+        "$baseUrl/api/v1/files/$($leaveProof.data.id)/download"
     if ($leaveProofDownloadStatus -ne "200") {
         throw "Bound parent could not download leave proof."
     }
@@ -1394,7 +2340,7 @@ try {
     $secondLeaveStart = $leaveStart.AddDays(2)
     $secondLeaveEnd = $secondLeaveStart.AddHours(2)
     $secondLeave = Invoke-JsonPost `
-        -Uri "$baseUrl/api/leaves" `
+        -Uri "$baseUrl/api/v1/leaves" `
         -Token $studentToken `
         -Body @{
             leaveType = "PERSONAL"
@@ -1403,12 +2349,12 @@ try {
             reason = "Leave to cancel"
         }
     Invoke-JsonPost `
-        -Uri "$baseUrl/api/leaves/$($secondLeave.data.id)/cancel" `
+        -Uri "$baseUrl/api/v1/leaves/$($secondLeave.data.id)/cancel" `
         -Token $studentToken `
         -Body @{} | Out-Null
     $adminLeavePage = Invoke-RestMethod `
         -Method Get `
-        -Uri "$baseUrl/api/leaves?page=1&size=50" `
+        -Uri "$baseUrl/api/v1/leaves?page=1&size=50" `
         -Headers $adminHeaders
     if ($adminLeavePage.data.total -lt 2) {
         throw "Administrator leave record list failed."
@@ -1425,10 +2371,10 @@ try {
         --request POST `
         --header "Authorization: Bearer $teacherToken" `
         --form "file=@$growthVisibleProofSource;type=text/plain" `
-        "$baseUrl/api/files"
+        "$baseUrl/api/v1/files"
     $growthVisibleProof = $growthVisibleProofRaw | ConvertFrom-Json
     $visibleGrowth = Invoke-JsonPost `
-        -Uri "$baseUrl/api/growth-records" `
+        -Uri "$baseUrl/api/v1/growth-records" `
         -Token $teacherToken `
         -Body @{
             studentId = 1
@@ -1451,10 +2397,10 @@ try {
         --request POST `
         --header "Authorization: Bearer $teacherToken" `
         --form "file=@$growthPrivateProofSource;type=text/plain" `
-        "$baseUrl/api/files"
+        "$baseUrl/api/v1/files"
     $growthPrivateProof = $growthPrivateProofRaw | ConvertFrom-Json
     $privateGrowth = Invoke-JsonPost `
-        -Uri "$baseUrl/api/growth-records" `
+        -Uri "$baseUrl/api/v1/growth-records" `
         -Token $teacherToken `
         -Body @{
             studentId = 1
@@ -1468,7 +2414,7 @@ try {
 
     $nonHomeroomGrowthStatus = Get-HttpStatus {
         Invoke-JsonPost `
-            -Uri "$baseUrl/api/growth-records" `
+            -Uri "$baseUrl/api/v1/growth-records" `
             -Token $otherTeacherToken `
             -Body @{
                 studentId = 1
@@ -1485,21 +2431,21 @@ try {
 
     $teacherGrowthPage = Invoke-RestMethod `
         -Method Get `
-        -Uri "$baseUrl/api/growth-records/manage?page=1&size=20&keyword=$suffix" `
+        -Uri "$baseUrl/api/v1/growth-records/manage?page=1&size=20&keyword=$suffix" `
         -Headers @{ Authorization = "Bearer $teacherToken" }
     if ($teacherGrowthPage.data.total -lt 2) {
         throw "Homeroom teacher growth management list failed."
     }
     $studentGrowthPage = Invoke-RestMethod `
         -Method Get `
-        -Uri "$baseUrl/api/growth-records?page=1&size=20&keyword=$suffix" `
+        -Uri "$baseUrl/api/v1/growth-records?page=1&size=20&keyword=$suffix" `
         -Headers @{ Authorization = "Bearer $studentToken" }
     if ($studentGrowthPage.data.total -ne 2) {
         throw "Student growth archive did not contain both records."
     }
     $parentGrowthPage = Invoke-RestMethod `
         -Method Get `
-        -Uri "$baseUrl/api/growth-records?page=1&size=20&studentId=1&keyword=$suffix" `
+        -Uri "$baseUrl/api/v1/growth-records?page=1&size=20&studentId=1&keyword=$suffix" `
         -Headers @{ Authorization = "Bearer $parentToken" }
     if ($parentGrowthPage.data.total -ne 1) {
         throw "Parent growth archive visibility filter failed."
@@ -1509,19 +2455,19 @@ try {
         --output NUL `
         --write-out "%{http_code}" `
         --header "Authorization: Bearer $parentToken" `
-        "$baseUrl/api/files/$($growthVisibleProof.data.id)/download"
+        "$baseUrl/api/v1/files/$($growthVisibleProof.data.id)/download"
     $privateGrowthDownloadStatus = & curl.exe `
         --silent `
         --output NUL `
         --write-out "%{http_code}" `
         --header "Authorization: Bearer $parentToken" `
-        "$baseUrl/api/files/$($growthPrivateProof.data.id)/download"
+        "$baseUrl/api/v1/files/$($growthPrivateProof.data.id)/download"
     if ($visibleGrowthDownloadStatus -ne "200" -or $privateGrowthDownloadStatus -ne "403") {
         throw "Growth attachment visibility checks failed."
     }
 
     Invoke-JsonPut `
-        -Uri "$baseUrl/api/growth-records/$($visibleGrowth.data.id)" `
+        -Uri "$baseUrl/api/v1/growth-records/$($visibleGrowth.data.id)" `
         -Token $teacherToken `
         -Body @{
             studentId = 1
@@ -1533,7 +2479,7 @@ try {
             attachmentIds = @($growthVisibleProof.data.id)
         } | Out-Null
     $disposableGrowth = Invoke-JsonPost `
-        -Uri "$baseUrl/api/growth-records" `
+        -Uri "$baseUrl/api/v1/growth-records" `
         -Token $teacherToken `
         -Body @{
             studentId = 1
@@ -1544,11 +2490,11 @@ try {
             visibleToParent = $true
         }
     Invoke-Delete `
-        -Uri "$baseUrl/api/growth-records/$($disposableGrowth.data.id)" `
+        -Uri "$baseUrl/api/v1/growth-records/$($disposableGrowth.data.id)" `
         -Token $teacherToken | Out-Null
     $adminGrowthPage = Invoke-RestMethod `
         -Method Get `
-        -Uri "$baseUrl/api/growth-records?page=1&size=50&keyword=$suffix" `
+        -Uri "$baseUrl/api/v1/growth-records?page=1&size=50&keyword=$suffix" `
         -Headers $adminHeaders
     if ($adminGrowthPage.data.total -lt 2) {
         throw "Administrator growth archive list failed."
@@ -1556,13 +2502,13 @@ try {
 
     $parentTeacherOptions = Invoke-RestMethod `
         -Method Get `
-        -Uri "$baseUrl/api/messages/options/teachers?studentId=1" `
+        -Uri "$baseUrl/api/v1/messages/options/teachers?studentId=1" `
         -Headers @{ Authorization = "Bearer $parentToken" }
     if ($parentTeacherOptions.data.Count -lt 1) {
         throw "Parent message teacher options were empty."
     }
     $studentMessage = Invoke-JsonPost `
-        -Uri "$baseUrl/api/messages" `
+        -Uri "$baseUrl/api/v1/messages" `
         -Token $studentToken `
         -Body @{
             studentId = 1
@@ -1571,7 +2517,7 @@ try {
             content = "Student interaction smoke message."
         }
     $parentMessage = Invoke-JsonPost `
-        -Uri "$baseUrl/api/messages" `
+        -Uri "$baseUrl/api/v1/messages" `
         -Token $parentToken `
         -Body @{
             studentId = 1
@@ -1581,7 +2527,7 @@ try {
         }
     $invalidTeacherMessageStatus = Get-HttpStatus {
         Invoke-JsonPost `
-            -Uri "$baseUrl/api/messages" `
+            -Uri "$baseUrl/api/v1/messages" `
             -Token $studentToken `
             -Body @{
                 studentId = 1
@@ -1595,7 +2541,7 @@ try {
     }
     $unboundParentMessageStatus = Get-HttpStatus {
         Invoke-JsonPost `
-            -Uri "$baseUrl/api/messages" `
+            -Uri "$baseUrl/api/v1/messages" `
             -Token $parentToken `
             -Body @{
                 studentId = 999
@@ -1610,22 +2556,22 @@ try {
 
     $teacherInbox = Invoke-RestMethod `
         -Method Get `
-        -Uri "$baseUrl/api/messages/received?page=1&size=30&keyword=$suffix" `
+        -Uri "$baseUrl/api/v1/messages/received?page=1&size=30&keyword=$suffix" `
         -Headers @{ Authorization = "Bearer $teacherToken" }
     if ($teacherInbox.data.total -lt 2) {
         throw "Teacher inbox did not contain both new messages."
     }
     Invoke-JsonPost `
-        -Uri "$baseUrl/api/messages/$($parentMessage.data.id)/read" `
+        -Uri "$baseUrl/api/v1/messages/$($parentMessage.data.id)/read" `
         -Token $teacherToken `
         -Body @{} | Out-Null
     Invoke-JsonPost `
-        -Uri "$baseUrl/api/messages/$($parentMessage.data.id)/replies" `
+        -Uri "$baseUrl/api/v1/messages/$($parentMessage.data.id)/replies" `
         -Token $teacherToken `
         -Body @{ content = "Teacher reply for parent smoke test." } | Out-Null
     $parentThread = Invoke-RestMethod `
         -Method Get `
-        -Uri "$baseUrl/api/messages/$($parentMessage.data.id)" `
+        -Uri "$baseUrl/api/v1/messages/$($parentMessage.data.id)" `
         -Headers @{ Authorization = "Bearer $parentToken" }
     $parentThreadFailed = (
         $parentThread.data.message.status -ne "REPLIED" -or
@@ -1635,12 +2581,12 @@ try {
         throw "Parent could not see the teacher reply."
     }
     Invoke-JsonPost `
-        -Uri "$baseUrl/api/messages/$($parentMessage.data.id)/replies" `
+        -Uri "$baseUrl/api/v1/messages/$($parentMessage.data.id)/replies" `
         -Token $parentToken `
         -Body @{ content = "Parent follow-up reply." } | Out-Null
     $teacherThread = Invoke-RestMethod `
         -Method Get `
-        -Uri "$baseUrl/api/messages/$($parentMessage.data.id)" `
+        -Uri "$baseUrl/api/v1/messages/$($parentMessage.data.id)" `
         -Headers @{ Authorization = "Bearer $teacherToken" }
     if ($teacherThread.data.message.status -ne "UNREAD") {
         throw "Initiator follow-up did not mark the conversation unread."
@@ -1648,7 +2594,7 @@ try {
     $nonParticipantMessageStatus = Get-HttpStatus {
         Invoke-RestMethod `
             -Method Get `
-            -Uri "$baseUrl/api/messages/$($parentMessage.data.id)" `
+            -Uri "$baseUrl/api/v1/messages/$($parentMessage.data.id)" `
             -Headers @{ Authorization = "Bearer $otherTeacherToken" }
     }
     if ($nonParticipantMessageStatus -ne 403) {
@@ -1656,12 +2602,12 @@ try {
     }
 
     Invoke-JsonPost `
-        -Uri "$baseUrl/api/messages/$($parentMessage.data.id)/close" `
+        -Uri "$baseUrl/api/v1/messages/$($parentMessage.data.id)/close" `
         -Token $teacherToken `
         -Body @{} | Out-Null
     $closedReplyStatus = Get-HttpStatus {
         Invoke-JsonPost `
-            -Uri "$baseUrl/api/messages/$($parentMessage.data.id)/replies" `
+            -Uri "$baseUrl/api/v1/messages/$($parentMessage.data.id)/replies" `
             -Token $parentToken `
             -Body @{ content = "Reply after close must fail." }
     }
@@ -1670,7 +2616,7 @@ try {
     }
     $adminMessages = Invoke-RestMethod `
         -Method Get `
-        -Uri "$baseUrl/api/messages/received?page=1&size=50&keyword=$suffix" `
+        -Uri "$baseUrl/api/v1/messages/received?page=1&size=50&keyword=$suffix" `
         -Headers $adminHeaders
     if ($adminMessages.data.total -lt 2) {
         throw "Administrator message audit list failed."
@@ -1678,7 +2624,7 @@ try {
 
     $adminDashboard = Invoke-RestMethod `
         -Method Get `
-        -Uri "$baseUrl/api/dashboard/admin" `
+        -Uri "$baseUrl/api/v1/dashboard/admin" `
         -Headers $adminHeaders
     $adminDashboardFailed = (
         $adminDashboard.data.studentCount -lt 1 -or
@@ -1692,7 +2638,7 @@ try {
     }
     $teacherDashboard = Invoke-RestMethod `
         -Method Get `
-        -Uri "$baseUrl/api/dashboard/teacher" `
+        -Uri "$baseUrl/api/v1/dashboard/teacher" `
         -Headers @{ Authorization = "Bearer $teacherToken" }
     $teacherDashboardFailed = (
         $teacherDashboard.data.classCount -lt 1 -or
@@ -1707,7 +2653,7 @@ try {
     $studentDashboardStatus = Get-HttpStatus {
         Invoke-RestMethod `
             -Method Get `
-            -Uri "$baseUrl/api/dashboard/admin" `
+            -Uri "$baseUrl/api/v1/dashboard/admin" `
             -Headers @{ Authorization = "Bearer $studentToken" }
     }
     if ($studentDashboardStatus -ne 403) {
@@ -1715,14 +2661,14 @@ try {
     }
     $operationLogs = Invoke-RestMethod `
         -Method Get `
-        -Uri "$baseUrl/api/admin/operation-logs?page=1&size=50" `
+        -Uri "$baseUrl/api/v1/admin/operation-logs?page=1&size=50" `
         -Headers $adminHeaders
     if ($operationLogs.data.total -lt 20) {
         throw "Operation log audit records were incomplete."
     }
     $failedOperationLogs = Invoke-RestMethod `
         -Method Get `
-        -Uri "$baseUrl/api/admin/operation-logs?page=1&size=20&resultCode=409" `
+        -Uri "$baseUrl/api/v1/admin/operation-logs?page=1&size=20&resultCode=409" `
         -Headers $adminHeaders
     if ($failedOperationLogs.data.total -lt 1) {
         throw "Operation log result-code filtering failed."
@@ -1730,23 +2676,189 @@ try {
     $studentAuditStatus = Get-HttpStatus {
         Invoke-RestMethod `
             -Method Get `
-            -Uri "$baseUrl/api/admin/operation-logs?page=1&size=10" `
+            -Uri "$baseUrl/api/v1/admin/operation-logs?page=1&size=10" `
             -Headers @{ Authorization = "Bearer $studentToken" }
     }
     if ($studentAuditStatus -ne 403) {
         throw "A student accessed operation logs."
     }
 
+    $backupSchedule = Invoke-RestMethod `
+        -Method Get `
+        -Uri "$baseUrl/api/v1/admin/backups/schedule" `
+        -Headers $adminHeaders
+    if (
+        -not $backupSchedule.data.enabled -or
+        $backupSchedule.data.enabledBusinessTables -lt 20
+    ) {
+        throw "Automatic backup schedule or business table metadata was incorrect."
+    }
+    $fullBackup = Invoke-JsonPost `
+        -Uri "$baseUrl/api/v1/admin/backups/create" `
+        -Token $adminToken `
+        -Body @{
+            backupType = "FULL"
+            note = "Smoke test full backup"
+        }
+    $fullBackupCheckFailed = (
+        $fullBackup.data.status -ne "SUCCESS" -or
+        $fullBackup.data.backupType -ne "FULL" -or
+        $fullBackup.data.includedTableCount -ne $fullBackup.data.tableCount -or
+        $fullBackup.data.fileSize -lt 100 -or
+        $fullBackup.data.checksumSha256.Length -ne 64
+    )
+    if ($fullBackupCheckFailed) {
+        throw "Manual full backup did not produce a valid backup record."
+    }
+    $backupDownloadPath = Join-Path $runRoot "backup-download.json.gz"
+    $backupDownloadStatus = & curl.exe `
+        --silent `
+        --show-error `
+        --output $backupDownloadPath `
+        --write-out "%{http_code}" `
+        --header "Authorization: Bearer $adminToken" `
+        "$baseUrl/api/v1/admin/backups/$($fullBackup.data.id)/download"
+    $backupDownloadBytes = [IO.File]::ReadAllBytes($backupDownloadPath)
+    if (
+        $backupDownloadStatus -ne "200" -or
+        $backupDownloadBytes.Length -lt 100 -or
+        $backupDownloadBytes[0] -ne 0x1F -or
+        $backupDownloadBytes[1] -ne 0x8B
+    ) {
+        throw "Full backup download was not a valid gzip archive."
+    }
+
+    $backupSubjectOne = Invoke-JsonPost `
+        -Uri "$baseUrl/api/v1/admin/subjects" `
+        -Token $adminToken `
+        -Body @{
+            subjectCode = "BKU1$suffix"
+            subjectName = "Backup Subject One $suffix"
+            defaultFullScore = 100
+            sortOrder = 101
+            status = "ENABLED"
+        }
+    $incrementalBackup = Invoke-JsonPost `
+        -Uri "$baseUrl/api/v1/admin/backups/create" `
+        -Token $adminToken `
+        -Body @{
+            backupType = "INCREMENTAL"
+            note = "Smoke test incremental backup"
+        }
+    if (
+        $incrementalBackup.data.status -ne "SUCCESS" -or
+        $incrementalBackup.data.backupType -ne "INCREMENTAL" -or
+        $incrementalBackup.data.baseBackupId -ne $fullBackup.data.id
+    ) {
+        throw "Incremental backup did not reference the full backup."
+    }
+    $backupSubjectTwo = Invoke-JsonPost `
+        -Uri "$baseUrl/api/v1/admin/subjects" `
+        -Token $adminToken `
+        -Body @{
+            subjectCode = "BKU2$suffix"
+            subjectName = "Backup Subject Two $suffix"
+            defaultFullScore = 100
+            sortOrder = 102
+            status = "ENABLED"
+        }
+    $badRestoreConfirmationStatus = Get-HttpStatus {
+        Invoke-JsonPost `
+            -Uri "$baseUrl/api/v1/admin/backups/$($incrementalBackup.data.id)/restore" `
+            -Token $adminToken `
+            -Body @{
+                confirmationText = "restore"
+                note = "Invalid confirmation"
+            }
+    }
+    if ($badRestoreConfirmationStatus -ne 400) {
+        throw "Backup restore accepted an invalid confirmation phrase."
+    }
+    $incrementalRestore = Invoke-JsonPost `
+        -Uri "$baseUrl/api/v1/admin/backups/$($incrementalBackup.data.id)/restore" `
+        -Token $adminToken `
+        -Body @{
+            confirmationText = "RESTORE"
+            note = "Smoke incremental restore"
+        }
+    $chainApplied = (
+        @($incrementalRestore.data.appliedBackupIds) -contains $fullBackup.data.id -and
+        @($incrementalRestore.data.appliedBackupIds) -contains $incrementalBackup.data.id
+    )
+    if (
+        -not $incrementalRestore.data.safetyBackupId -or
+        -not $chainApplied -or
+        $incrementalRestore.data.restoredTableCount -lt 1
+    ) {
+        throw "Incremental backup restore did not apply the complete backup chain."
+    }
+    $subjectsAfterIncrementalRestore = Invoke-RestMethod `
+        -Method Get `
+        -Uri "$baseUrl/api/v1/admin/subjects?page=1&size=100&keyword=$suffix" `
+        -Headers $adminHeaders
+    $subjectOneExists = @(
+        $subjectsAfterIncrementalRestore.data.records |
+            Where-Object { $_.id -eq $backupSubjectOne.data.id }
+    ).Count -eq 1
+    $subjectTwoExists = @(
+        $subjectsAfterIncrementalRestore.data.records |
+            Where-Object { $_.id -eq $backupSubjectTwo.data.id }
+    ).Count -eq 1
+    if (-not $subjectOneExists -or $subjectTwoExists) {
+        throw "Incremental restore did not reproduce the selected point in time."
+    }
+
+    $safetyRestore = Invoke-JsonPost `
+        -Uri "$baseUrl/api/v1/admin/backups/$($incrementalRestore.data.safetyBackupId)/restore" `
+        -Token $adminToken `
+        -Body @{
+            confirmationText = "RESTORE"
+            note = "Smoke restore pre-restore safety backup"
+        }
+    $subjectsAfterSafetyRestore = Invoke-RestMethod `
+        -Method Get `
+        -Uri "$baseUrl/api/v1/admin/subjects?page=1&size=100&keyword=$suffix" `
+        -Headers $adminHeaders
+    $subjectTwoRestored = @(
+        $subjectsAfterSafetyRestore.data.records |
+            Where-Object { $_.id -eq $backupSubjectTwo.data.id }
+    ).Count -eq 1
+    if (-not $subjectTwoRestored) {
+        throw "Restoring the automatic pre-restore safety backup failed."
+    }
+    $backupPage = Invoke-RestMethod `
+        -Method Get `
+        -Uri "$baseUrl/api/v1/admin/backups?page=1&size=50" `
+        -Headers $adminHeaders
+    $preRestoreRecord = $backupPage.data.records |
+        Where-Object {
+            $_.id -eq $incrementalRestore.data.safetyBackupId -and
+            $_.triggerType -eq "PRE_RESTORE"
+        } |
+        Select-Object -First 1
+    if (-not $preRestoreRecord) {
+        throw "Pre-restore safety backup was not recorded."
+    }
+    $studentBackupStatus = Get-HttpStatus {
+        Invoke-RestMethod `
+            -Method Get `
+            -Uri "$baseUrl/api/v1/admin/backups?page=1&size=10" `
+            -Headers @{ Authorization = "Bearer $studentToken" }
+    }
+    if ($studentBackupStatus -ne 403) {
+        throw "A student accessed the administrator backup API."
+    }
+
     Invoke-JsonPatch `
-        -Uri "$baseUrl/api/admin/users/$($teacherUser.data.id)/status" `
+        -Uri "$baseUrl/api/v1/admin/users/$($teacherUser.data.id)/status" `
         -Token $adminToken `
         -Body @{ status = "DISABLED" } | Out-Null
     $disabledLoginStatus = Get-HttpStatus {
         Invoke-JsonPost `
-            -Uri "$baseUrl/api/auth/login" `
+            -Uri "$baseUrl/api/v1/auth/login" `
             -Body @{
                 username = "teacher_smoke_$suffix"
-                password = "SmokeTeacher1"
+                password = $teacherSmokePassword
             }
     }
     if ($disabledLoginStatus -ne 401) {
@@ -1772,11 +2884,148 @@ try {
         Pop-Location
     }
 
+    $roles = (Invoke-RestMethod `
+        -Method Get `
+        -Uri "$baseUrl/api/v1/admin/roles" `
+        -Headers $adminHeaders).data
+    $studentRole = $roles | Where-Object { $_.roleCode -eq "STUDENT" } | Select-Object -First 1
+    $permissions = (Invoke-RestMethod `
+        -Method Get `
+        -Uri "$baseUrl/api/v1/admin/permissions" `
+        -Headers $adminHeaders).data
+    $studentNoticeMenu = $permissions |
+        Where-Object { $_.permissionCode -eq "menu:student:notices" } |
+        Select-Object -First 1
+    $originalStudentPermissions = @((Invoke-RestMethod `
+        -Method Get `
+        -Uri "$baseUrl/api/v1/admin/roles/$($studentRole.id)/permissions" `
+        -Headers $adminHeaders).data)
+    $reducedStudentPermissions = @(
+        $originalStudentPermissions |
+            Where-Object { $_ -ne $studentNoticeMenu.id }
+    )
+    Invoke-JsonPut `
+        -Uri "$baseUrl/api/v1/admin/roles/$($studentRole.id)/permissions" `
+        -Token $adminToken `
+        -Body @{ permissionIds = $reducedStudentPermissions } | Out-Null
+    $reducedStudentLogin = Invoke-JsonPost `
+        -Uri "$baseUrl/api/v1/auth/login" `
+        -Body @{ username = "student01"; password = "Student@123" }
+    if (@($reducedStudentLogin.data.user.menus | Where-Object { $_.path -eq "/student/notices" }).Count -ne 0) {
+        throw "Removing a role menu permission did not update dynamic menus."
+    }
+    Invoke-JsonPut `
+        -Uri "$baseUrl/api/v1/admin/roles/$($studentRole.id)/permissions" `
+        -Token $adminToken `
+        -Body @{ permissionIds = $originalStudentPermissions } | Out-Null
+    $restoredStudentLogin = Invoke-JsonPost `
+        -Uri "$baseUrl/api/v1/auth/login" `
+        -Body @{ username = "student01"; password = "Student@123" }
+    if (@($restoredStudentLogin.data.user.menus | Where-Object { $_.path -eq "/student/notices" }).Count -ne 1) {
+        throw "Restoring a role menu permission did not restore dynamic menus."
+    }
+
+    $parentHomeMenu = $permissions |
+        Where-Object { $_.permissionCode -eq "menu:parent:home" } |
+        Select-Object -First 1
+    $settingsMenu = $permissions |
+        Where-Object { $_.permissionCode -eq "menu:settings" } |
+        Select-Object -First 1
+    $profileReadPermission = $permissions |
+        Where-Object { $_.permissionCode -eq "profile:read" } |
+        Select-Object -First 1
+    $profileUpdatePermission = $permissions |
+        Where-Object { $_.permissionCode -eq "profile:update" } |
+        Select-Object -First 1
+    $customRoleCode = "OBSERVER_$suffix"
+    $customRole = Invoke-JsonPost `
+        -Uri "$baseUrl/api/v1/admin/roles" `
+        -Token $adminToken `
+        -Body @{
+            roleCode = $customRoleCode
+            roleName = "测试观察员$suffix"
+            description = "Smoke custom role"
+            baseRoleCode = "PARENT"
+            status = "ENABLED"
+        }
+    Invoke-JsonPut `
+        -Uri "$baseUrl/api/v1/admin/roles/$($customRole.data.id)/permissions" `
+        -Token $adminToken `
+        -Body @{
+            permissionIds = @(
+                $parentHomeMenu.id,
+                $settingsMenu.id,
+                $profileReadPermission.id,
+                $profileUpdatePermission.id
+            )
+        } | Out-Null
+    $customRoleUser = Invoke-JsonPost `
+        -Uri "$baseUrl/api/v1/admin/users" `
+        -Token $adminToken `
+        -Body @{
+            username = "custom_role_$suffix"
+            password = "CustomPass1"
+            realName = "Custom Role User"
+            roleCode = $customRoleCode
+        }
+    $customInitialLogin = Invoke-JsonPost `
+        -Uri "$baseUrl/api/v1/auth/login" `
+        -Body @{
+            username = "custom_role_$suffix"
+            password = "CustomPass1"
+        }
+    if (-not $customInitialLogin.data.user.mustChangePassword) {
+        throw "Custom-role user was not forced to change the initial password."
+    }
+    Invoke-JsonPut `
+        -Uri "$baseUrl/api/v1/auth/password" `
+        -Token $customInitialLogin.data.token `
+        -Body @{
+            currentPassword = "CustomPass1"
+            newPassword = "CustomPass2"
+            confirmPassword = "CustomPass2"
+        } | Out-Null
+    $customLogin = Invoke-JsonPost `
+        -Uri "$baseUrl/api/v1/auth/login" `
+        -Body @{
+            username = "custom_role_$suffix"
+            password = "CustomPass2"
+        }
+    $customMenuPaths = @($customLogin.data.user.menus | Select-Object -ExpandProperty path)
+    if (
+        $customLogin.data.user.roles[0] -ne "PARENT" -or
+        $customMenuPaths -notcontains "/parent/home" -or
+        $customMenuPaths -contains "/parent/notices" -or
+        $customLogin.data.user.permissions -notcontains "profile:read"
+    ) {
+        throw "Custom role base role or permission filtering was incorrect."
+    }
+    $deleteUsedRoleStatus = Get-HttpStatus {
+        Invoke-Delete `
+            -Uri "$baseUrl/api/v1/admin/roles/$($customRole.data.id)" `
+            -Token $adminToken
+    }
+    if ($deleteUsedRoleStatus -ne 409) {
+        throw "A custom role currently assigned to a user was deleted."
+    }
+
     [pscustomobject]@{
         MySQL = "8.0.35 isolated instance"
         LoginRoles = "4/4 PASS"
         CurrentUser = "4/4 PASS"
         LogoutTokenRevocation = "PASS"
+        RefreshTokenRotation = "PASS"
+        PasswordPolicy = "PASS"
+        LoginLockout = "PASS"
+        DynamicMenuRBAC = "PASS"
+        RegistrationAndPhoneLogin = "PASS"
+        FirstLoginPasswordChange = "PASS"
+        UserBatchImport = "PASS"
+        CustomRoleManagement = "PASS"
+        NoticeRichTextSanitization = "PASS"
+        NoticeTypePinnedExpiry = "PASS"
+        NoticeReminderPush = "PASS"
+        NoticeWithdrawWindow = "PASS"
         InvalidPassword = "HTTP 401 PASS"
         Swagger = "/v3/api-docs PASS"
         OrganizationCRUD = "PASS"
@@ -1788,11 +3037,22 @@ try {
         AssignmentWorkflow = "PASS"
         AssignmentSubmission = "PASS"
         AssignmentGradingReturn = "PASS"
+        AssignmentTypeAndRichText = "PASS"
+        AssignmentLateSubmission = "PASS"
+        AssignmentBatchGrade = "PASS"
         ParentAssignmentScope = "PASS"
         ExamAndSubjectCRUD = "PASS"
         ScoreBatchUpsert = "PASS"
+        ScoreRankingAndSegments = "PASS"
+        ScoreImportAndExport = "PASS"
+        ScorePublishWorkflow = "PASS"
+        ScoreModificationHistory = "PASS"
         ScoreRangeAuthorization = "PASS"
         ScoreReportAndParentScope = "PASS"
+        AttendanceDailyRegister = "PASS"
+        AttendanceSameDayAndLock = "PASS"
+        AttendanceMonthlyCalendar = "PASS"
+        AttendanceAlertAndLeaveSync = "PASS"
         LeaveWorkflow = "PASS"
         LeaveOverlapConcurrency = "PASS"
         HomeroomAuthorization = "PASS"
@@ -1810,6 +3070,9 @@ try {
         DashboardAuthorization = "PASS"
         OperationLogAudit = "PASS"
         OperationLogAuthorization = "PASS"
+        BackupFullAndIncremental = "PASS"
+        BackupDownloadAndRestoreChain = "PASS"
+        BackupPreRestoreSafety = "PASS"
         DatabaseInitialization = "PASS"
         AdministratorAuthorization = "HTTP 403 for student PASS"
         DisabledAccount = "HTTP 401 PASS"

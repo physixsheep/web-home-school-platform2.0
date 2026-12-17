@@ -10,6 +10,10 @@ CREATE TABLE IF NOT EXISTS notice (
     class_id BIGINT UNSIGNED NULL COMMENT '班级范围',
     title VARCHAR(200) NOT NULL COMMENT '标题',
     content LONGTEXT NOT NULL COMMENT '正文',
+    notice_type VARCHAR(30) NOT NULL DEFAULT 'GENERAL' COMMENT '通知类型',
+    is_top TINYINT NOT NULL DEFAULT 0 COMMENT '是否置顶',
+    expires_at DATETIME(3) NULL COMMENT '过期时间',
+    reminded_at DATETIME(3) NULL COMMENT '最近一次未读提醒时间',
     status VARCHAR(20) NOT NULL DEFAULT 'DRAFT' COMMENT 'DRAFT/PUBLISHED/WITHDRAWN',
     published_at DATETIME(3) NULL COMMENT '发布时间',
     withdrawn_at DATETIME(3) NULL COMMENT '撤回时间',
@@ -53,6 +57,26 @@ CREATE TABLE IF NOT EXISTS notice_read (
         REFERENCES sys_user (id) ON DELETE RESTRICT ON UPDATE RESTRICT
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci
   COMMENT='通知阅读记录';
+
+CREATE TABLE IF NOT EXISTS user_notification (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT COMMENT '主键',
+    user_id BIGINT UNSIGNED NOT NULL COMMENT '接收用户',
+    notice_id BIGINT UNSIGNED NULL COMMENT '关联通知',
+    notification_type VARCHAR(30) NOT NULL COMMENT '通知消息类型',
+    title VARCHAR(200) NOT NULL COMMENT '标题',
+    content VARCHAR(500) NOT NULL COMMENT '内容摘要',
+    is_read TINYINT NOT NULL DEFAULT 0 COMMENT '是否已读',
+    read_at DATETIME(3) NULL COMMENT '阅读时间',
+    created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    PRIMARY KEY (id),
+    KEY idx_user_notification_user_state (user_id, is_read, created_at),
+    KEY idx_user_notification_notice (notice_id),
+    CONSTRAINT fk_user_notification_user FOREIGN KEY (user_id)
+        REFERENCES sys_user (id) ON DELETE CASCADE ON UPDATE RESTRICT,
+    CONSTRAINT fk_user_notification_notice FOREIGN KEY (notice_id)
+        REFERENCES notice (id) ON DELETE SET NULL ON UPDATE RESTRICT
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci
+  COMMENT='站内消息通知';
 
 CREATE TABLE IF NOT EXISTS file_attachment (
     id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT COMMENT '主键',

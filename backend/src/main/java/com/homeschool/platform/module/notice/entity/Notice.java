@@ -18,6 +18,10 @@ public class Notice extends BaseEntity {
     private Long classId;
     private String title;
     private String content;
+    private String noticeType;
+    private Integer isTop;
+    private LocalDateTime expiresAt;
+    private LocalDateTime remindedAt;
     private String status;
     private LocalDateTime publishedAt;
     private LocalDateTime withdrawnAt;

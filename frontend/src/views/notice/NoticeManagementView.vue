@@ -9,6 +9,7 @@ import {
 } from 'element-plus'
 
 import { noticeApi } from '../../api/notice'
+import RichTextEditor from '../../components/RichTextEditor.vue'
 import { useAuthStore } from '../../stores/auth'
 import type {
   FileAttachmentInfo,
@@ -40,12 +41,16 @@ const query = reactive({
   keyword: '',
   status: '',
   scopeType: '',
+  noticeType: '',
   page: 1,
   size: 10,
 })
 const form = reactive<NoticeSavePayload>({
   title: '',
   content: '',
+  noticeType: 'GENERAL',
+  isTop: false,
+  expiresAt: undefined,
   scopeType: 'ALL',
   gradeId: undefined,
   classId: undefined,
@@ -59,6 +64,18 @@ const scopeNames: Record<string, string> = {
   CLASS: '班级',
 }
 
+const noticeTypeOptions = [
+  { label: '普通通知', value: 'GENERAL' },
+  { label: '考试通知', value: 'EXAM' },
+  { label: '放假通知', value: 'HOLIDAY' },
+  { label: '校园活动', value: 'ACTIVITY' },
+  { label: '紧急通知', value: 'URGENT' },
+]
+
+const noticeTypeNames = Object.fromEntries(
+  noticeTypeOptions.map((item) => [item.value, item.label]),
+)
+
 const statusMap: Record<string, { label: string; type: 'success' | 'warning' | 'info' }> = {
   DRAFT: { label: '草稿', type: 'info' },
   PUBLISHED: { label: '已发布', type: 'success' },
@@ -67,7 +84,18 @@ const statusMap: Record<string, { label: string; type: 'success' | 'warning' | '
 
 const rules: FormRules<NoticeSavePayload> = {
   title: [{ required: true, message: '请输入通知标题', trigger: 'blur' }],
-  content: [{ required: true, message: '请输入通知正文', trigger: 'blur' }],
+  content: [
+    {
+      validator: (_rule, value, callback) => {
+        if (!plainText(value)) {
+          callback(new Error('请输入通知正文'))
+          return
+        }
+        callback()
+      },
+      trigger: 'change',
+    },
+  ],
   scopeType: [{ required: true, message: '请选择通知范围', trigger: 'change' }],
   gradeId: [
     {
@@ -104,6 +132,7 @@ async function loadData() {
       keyword: query.keyword || undefined,
       status: query.status || undefined,
       scopeType: query.scopeType || undefined,
+      noticeType: query.noticeType || undefined,
     })
     rows.value = result.records
     total.value = result.total
@@ -127,6 +156,7 @@ function resetFilters() {
   query.keyword = ''
   query.status = ''
   query.scopeType = ''
+  query.noticeType = ''
   search()
 }
 
@@ -134,6 +164,9 @@ function resetForm() {
   Object.assign(form, {
     title: '',
     content: '',
+    noticeType: 'GENERAL',
+    isTop: false,
+    expiresAt: undefined,
     scopeType: isTeacher.value ? 'CLASS' : 'ALL',
     gradeId: undefined,
     classId: undefined,
@@ -155,7 +188,10 @@ async function openEdit(row: NoticeRow) {
   editingId.value = row.id
   Object.assign(form, {
     title: detail.title,
-    content: detail.content,
+    content: detail.content || '',
+    noticeType: detail.noticeType || 'GENERAL',
+    isTop: detail.isTop === 1,
+    expiresAt: detail.expiresAt,
     scopeType: detail.scopeType,
     gradeId: detail.gradeId,
     classId: detail.classId,
@@ -175,6 +211,9 @@ async function saveNotice() {
   const payload: NoticeSavePayload = {
     title: form.title,
     content: form.content,
+    noticeType: form.noticeType,
+    isTop: form.isTop,
+    expiresAt: form.expiresAt || undefined,
     scopeType: isTeacher.value ? 'CLASS' : form.scopeType,
     gradeId: form.scopeType === 'GRADE' ? form.gradeId : undefined,
     classId: form.scopeType === 'CLASS' ? form.classId : undefined,
@@ -198,6 +237,10 @@ async function saveNotice() {
 }
 
 async function handleUpload(request: UploadRequestOptions) {
+  if (attachments.value.length >= 5) {
+    ElMessage.warning('每条通知最多上传 5 个附件')
+    return
+  }
   uploading.value = true
   try {
     const uploaded = await noticeApi.uploadAttachment(request.file)
@@ -256,6 +299,10 @@ async function publishNotice(row: NoticeRow) {
 }
 
 async function withdrawNotice(row: NoticeRow) {
+  if (row.canWithdraw === false) {
+    ElMessage.warning('通知发布超过 24 小时，不能撤回')
+    return
+  }
   try {
     await ElMessageBox.confirm(`确认撤回通知“${row.title}”吗？`, '撤回通知', {
       type: 'warning',
@@ -267,6 +314,29 @@ async function withdrawNotice(row: NoticeRow) {
   }
   await noticeApi.withdraw(row.id)
   ElMessage.success('通知已撤回')
+  await loadData()
+}
+
+async function remindNotice(row: NoticeRow) {
+  try {
+    await ElMessageBox.confirm(
+      `确认向未读用户发送“${row.title}”的站内提醒吗？`,
+      '提醒未读用户',
+      {
+        type: 'warning',
+        confirmButtonText: '发送提醒',
+        cancelButtonText: '取消',
+      },
+    )
+  } catch {
+    return
+  }
+  const result = await noticeApi.remind(row.id)
+  ElMessage.success(
+    result.remindedCount > 0
+      ? `已向 ${result.remindedCount} 名未读用户发送提醒`
+      : '当前没有需要提醒的未读用户',
+  )
   await loadData()
 }
 
@@ -315,6 +385,22 @@ function formatDate(value?: string) {
   return value ? new Date(value).toLocaleString('zh-CN', { hour12: false }) : '—'
 }
 
+function isNoticeExpired(row: NoticeRow) {
+  return Boolean(row.expiresAt && new Date(row.expiresAt).getTime() <= Date.now())
+}
+
+function plainText(value?: string) {
+  if (!value) {
+    return ''
+  }
+  if (!/<[a-z][\s\S]*>/i.test(value)) {
+    return value.trim()
+  }
+  const container = document.createElement('div')
+  container.innerHTML = value
+  return (container.textContent || '').trim()
+}
+
 function formatSize(size: number) {
   return size >= 1024 * 1024
     ? `${(size / 1024 / 1024).toFixed(1)} MB`
@@ -356,6 +442,14 @@ onMounted(async () => {
           <ElOption label="年级" value="GRADE" />
           <ElOption label="班级" value="CLASS" />
         </ElSelect>
+        <ElSelect v-model="query.noticeType" clearable placeholder="全部类型">
+          <ElOption
+            v-for="item in noticeTypeOptions"
+            :key="item.value"
+            :label="item.label"
+            :value="item.value"
+          />
+        </ElSelect>
         <ElButton type="primary" @click="search">查询</ElButton>
         <ElButton @click="resetFilters">重置</ElButton>
       </div>
@@ -364,8 +458,16 @@ onMounted(async () => {
         <ElTable v-loading="loading" :data="rows" empty-text="暂无通知" stripe>
           <ElTableColumn label="通知" min-width="300">
             <template #default="{ row }">
-              <strong class="notice-title">{{ row.title }}</strong>
-              <p class="notice-preview">{{ row.content }}</p>
+              <div class="notice-title-row">
+                <ElTag v-if="row.isTop === 1" size="small" type="danger" effect="light">
+                  置顶
+                </ElTag>
+                <ElTag size="small" type="info" effect="plain">
+                  {{ noticeTypeNames[row.noticeType] || '普通通知' }}
+                </ElTag>
+                <strong class="notice-title">{{ row.title }}</strong>
+              </div>
+              <p class="notice-preview">{{ plainText(row.content) }}</p>
             </template>
           </ElTableColumn>
           <ElTableColumn label="范围" width="130">
@@ -385,7 +487,10 @@ onMounted(async () => {
           <ElTableColumn label="发布时间" width="180">
             <template #default="{ row }">{{ formatDate(row.publishedAt) }}</template>
           </ElTableColumn>
-          <ElTableColumn label="操作" fixed="right" width="270">
+          <ElTableColumn label="有效期至" width="180">
+            <template #default="{ row }">{{ formatDate(row.expiresAt) }}</template>
+          </ElTableColumn>
+          <ElTableColumn label="操作" fixed="right" width="340">
             <template #default="{ row }">
               <ElButton v-if="row.status !== 'WITHDRAWN'" link type="primary" @click="openEdit(row)">
                 编辑
@@ -396,8 +501,22 @@ onMounted(async () => {
               <ElButton v-if="row.status === 'DRAFT'" link type="danger" @click="deleteDraft(row)">
                 删除
               </ElButton>
-              <ElButton v-if="row.status === 'PUBLISHED'" link type="warning" @click="withdrawNotice(row)">
+              <ElButton
+                v-if="row.status === 'PUBLISHED'"
+                :disabled="row.canWithdraw === false"
+                link
+                type="warning"
+                @click="withdrawNotice(row)"
+              >
                 撤回
+              </ElButton>
+              <ElButton
+                v-if="row.status === 'PUBLISHED' && !isNoticeExpired(row)"
+                link
+                type="primary"
+                @click="remindNotice(row)"
+              >
+                提醒未读
               </ElButton>
               <ElButton
                 v-if="row.status !== 'DRAFT'"
@@ -435,6 +554,31 @@ onMounted(async () => {
         <ElFormItem label="通知标题" prop="title">
           <ElInput v-model="form.title" maxlength="200" show-word-limit />
         </ElFormItem>
+        <div class="notice-option-row">
+          <ElFormItem label="通知类型" prop="noticeType">
+            <ElSelect v-model="form.noticeType" style="width: 100%">
+              <ElOption
+                v-for="item in noticeTypeOptions"
+                :key="item.value"
+                :label="item.label"
+                :value="item.value"
+              />
+            </ElSelect>
+          </ElFormItem>
+          <ElFormItem label="置顶">
+            <ElSwitch v-model="form.isTop" />
+          </ElFormItem>
+          <ElFormItem label="有效期至">
+            <ElDatePicker
+              v-model="form.expiresAt"
+              clearable
+              placeholder="不设置则长期有效"
+              type="datetime"
+              value-format="YYYY-MM-DDTHH:mm:ss"
+              style="width: 100%"
+            />
+          </ElFormItem>
+        </div>
         <ElFormItem label="通知范围" prop="scopeType">
           <ElRadioGroup v-model="form.scopeType" :disabled="isTeacher">
             <ElRadioButton value="ALL">全校</ElRadioButton>
@@ -468,12 +612,10 @@ onMounted(async () => {
           </ElSelect>
         </ElFormItem>
         <ElFormItem label="通知正文" prop="content">
-          <ElInput
+          <RichTextEditor
             v-model="form.content"
-            maxlength="50000"
-            :rows="10"
-            show-word-limit
-            type="textarea"
+            :max-length="50000"
+            placeholder="请输入通知正文，可设置标题、列表、引用和链接"
           />
         </ElFormItem>
         <ElFormItem label="附件">
@@ -485,7 +627,9 @@ onMounted(async () => {
             >
               <ElButton :loading="uploading" plain>选择并上传附件</ElButton>
             </ElUpload>
-            <span class="upload-tip">图片、PDF、Office 文档或 TXT，单文件不超过 20 MB</span>
+            <span class="upload-tip">
+              最多 5 个附件；图片、PDF、Office 文档或 TXT，单文件不超过 20 MB
+            </span>
             <div v-if="attachments.length" class="attachment-list">
               <ElTag
                 v-for="attachment in attachments"
@@ -536,11 +680,25 @@ onMounted(async () => {
 
 <style scoped>
 .notice-title {
-  display: block;
+  min-width: 0;
+  flex: 1;
   overflow: hidden;
   color: #20324e;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.notice-title-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.notice-option-row {
+  display: grid;
+  grid-template-columns: 1.2fr 0.6fr 1.3fr;
+  gap: 0 14px;
 }
 
 .notice-preview {

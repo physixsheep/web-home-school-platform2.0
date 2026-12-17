@@ -82,21 +82,24 @@ public class AuditLogFilter extends OncePerRequestFilter {
     }
 
     private String resolveModule(String uri) {
-        if (uri.startsWith("/api/admin/users")) return "用户管理";
-        if (uri.startsWith("/api/admin/grades")) return "年级管理";
-        if (uri.startsWith("/api/admin/classes")) return "班级管理";
-        if (uri.startsWith("/api/admin/exams")) return "考试管理";
-        if (uri.startsWith("/api/admin/subjects")) return "学科管理";
-        if (uri.startsWith("/api/notices")) return "通知管理";
-        if (uri.startsWith("/api/assignments") || uri.startsWith("/api/submissions")) {
+        if (uri.startsWith("/api/v1/admin/users")) return "用户管理";
+        if (uri.startsWith("/api/v1/admin/roles")) return "角色管理";
+        if (uri.startsWith("/api/v1/admin/grades")) return "年级管理";
+        if (uri.startsWith("/api/v1/admin/classes")) return "班级管理";
+        if (uri.startsWith("/api/v1/admin/exams")) return "考试管理";
+        if (uri.startsWith("/api/v1/admin/subjects")) return "学科管理";
+        if (uri.startsWith("/api/v1/notices")) return "通知管理";
+        if (uri.startsWith("/api/v1/assignments")
+                || uri.startsWith("/api/v1/submissions")) {
             return "作业管理";
         }
-        if (uri.startsWith("/api/scores")) return "成绩管理";
-        if (uri.startsWith("/api/leaves")) return "请假审批";
-        if (uri.startsWith("/api/growth-records")) return "成长档案";
-        if (uri.startsWith("/api/messages")) return "家校互动";
-        if (uri.startsWith("/api/files")) return "附件管理";
-        if (uri.startsWith("/api/auth")) return "身份认证";
+        if (uri.startsWith("/api/v1/scores")) return "成绩管理";
+        if (uri.startsWith("/api/v1/leaves")) return "请假审批";
+        if (uri.startsWith("/api/v1/growth-records")) return "成长档案";
+        if (uri.startsWith("/api/v1/messages")) return "家校互动";
+        if (uri.startsWith("/api/v1/files")) return "附件管理";
+        if (uri.startsWith("/api/v1/notifications")) return "消息中心";
+        if (uri.startsWith("/api/v1/auth")) return "身份认证";
         return "系统操作";
     }
 

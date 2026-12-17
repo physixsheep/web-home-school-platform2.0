@@ -14,8 +14,8 @@ import org.springframework.web.bind.annotation.RestController;
 
 @Tag(name = "管理员-操作日志")
 @RestController
-@RequestMapping("/api/admin/operation-logs")
-@PreAuthorize("hasRole('ADMIN')")
+@RequestMapping("/api/v1/admin/operation-logs")
+@PreAuthorize("hasAuthority('audit:read')")
 public class OperationLogController {
 
     private final OperationLogService operationLogService;
