@@ -140,4 +140,9 @@ export async function downloadAuthenticated(
   URL.revokeObjectURL(objectUrl)
 }
 
+export async function authenticatedObjectUrl(url: string) {
+  const response = await client.get<Blob>(url, { responseType: 'blob' })
+  return URL.createObjectURL(response.data)
+}
+
 

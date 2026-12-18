@@ -19,6 +19,9 @@ import com.homeschool.platform.module.organization.mapper.TeacherMapper;
 import com.homeschool.platform.security.UserPrincipal;
 import org.springframework.stereotype.Service;
 
+import java.util.ArrayList;
+import java.util.List;
+
 @Service
 public class MessageAccessService {
 
@@ -132,6 +135,84 @@ public class MessageAccessService {
         if (!canParticipate(message, principal)) {
             throw new BusinessException(403, "没有权限访问该留言会话");
         }
+    }
+
+    public List<Long> accessibleGroupClassIds(UserPrincipal principal) {
+        if (principal.getRoles().contains(RoleCodes.ADMIN)) {
+            return List.of();
+        }
+        if (principal.getRoles().contains(RoleCodes.TEACHER)) {
+            Teacher teacher = requireTeacher(principal);
+            return teacherClassMapper.selectList(
+                            Wrappers.<TeacherClass>lambdaQuery()
+                                    .eq(TeacherClass::getTeacherId, teacher.getId())
+                                    .eq(TeacherClass::getStatus, "ACTIVE"))
+                    .stream()
+                    .map(TeacherClass::getClassId)
+                    .distinct()
+                    .toList();
+        }
+        if (principal.getRoles().contains(RoleCodes.STUDENT)) {
+            Student student = requireStudent(principal);
+            StudentClass current = currentClass(student.getId());
+            return List.of(current.getClassId());
+        }
+        if (principal.getRoles().contains(RoleCodes.PARENT)) {
+            Parent parent = parentMapper.selectOne(
+                    Wrappers.<Parent>lambdaQuery()
+                            .eq(Parent::getUserId, principal.getUserId()));
+            if (parent == null) {
+                return List.of();
+            }
+            List<Long> studentIds = parentStudentMapper.selectList(
+                            Wrappers.<ParentStudent>lambdaQuery()
+                                    .eq(ParentStudent::getParentId, parent.getId())
+                                    .eq(ParentStudent::getStatus, "ACTIVE"))
+                    .stream()
+                    .map(ParentStudent::getStudentId)
+                    .distinct()
+                    .toList();
+            if (studentIds.isEmpty()) {
+                return List.of();
+            }
+            return new ArrayList<>(studentClassMapper.selectList(
+                            Wrappers.<StudentClass>lambdaQuery()
+                                    .in(StudentClass::getStudentId, studentIds)
+                                    .eq(StudentClass::getStatus, "CURRENT"))
+                    .stream()
+                    .map(StudentClass::getClassId)
+                    .distinct()
+                    .toList());
+        }
+        return List.of();
+    }
+
+    public boolean canAccessGroupClass(Long classId, UserPrincipal principal) {
+        return principal.getRoles().contains(RoleCodes.ADMIN)
+                || accessibleGroupClassIds(principal).contains(classId);
+    }
+
+    public void requireGroupAccess(Long classId, UserPrincipal principal) {
+        if (!canAccessGroupClass(classId, principal)) {
+            throw new BusinessException(403, "没有权限访问该班级群聊");
+        }
+    }
+
+    public String requireGroupSenderRole(Long classId, UserPrincipal principal) {
+        if (principal.getRoles().contains(RoleCodes.ADMIN)) {
+            throw new BusinessException(403, "管理员群聊审计视图为只读");
+        }
+        requireGroupAccess(classId, principal);
+        if (principal.getRoles().contains(RoleCodes.TEACHER)) {
+            return RoleCodes.TEACHER;
+        }
+        if (principal.getRoles().contains(RoleCodes.STUDENT)) {
+            return RoleCodes.STUDENT;
+        }
+        if (principal.getRoles().contains(RoleCodes.PARENT)) {
+            return RoleCodes.PARENT;
+        }
+        throw new BusinessException(403, "当前角色不能在班级群聊发言");
     }
 }
 

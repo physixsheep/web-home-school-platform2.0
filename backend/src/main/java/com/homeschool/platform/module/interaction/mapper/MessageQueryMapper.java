@@ -3,6 +3,8 @@ package com.homeschool.platform.module.interaction.mapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.homeschool.platform.module.interaction.dto.MessageQuery;
+import com.homeschool.platform.module.interaction.vo.GroupConversationVO;
+import com.homeschool.platform.module.interaction.vo.GroupMessageVO;
 import com.homeschool.platform.module.interaction.vo.MessageReplyVO;
 import com.homeschool.platform.module.interaction.vo.MessageVO;
 import com.homeschool.platform.module.organization.vo.EntityOptionVO;
@@ -199,5 +201,67 @@ public interface MessageQueryMapper {
                      u.real_name
             """)
     List<EntityOptionVO> selectTeacherOptions(@Param("studentId") Long studentId);
+
+    @Select("""
+            <script>
+            SELECT c.id AS class_id,
+                   g.grade_name,
+                   c.class_name,
+                   (
+                     SELECT NULLIF(gm.content, '')
+                     FROM group_message gm
+                     WHERE gm.class_id = c.id AND gm.deleted = 0
+                     ORDER BY gm.created_at DESC, gm.id DESC
+                     LIMIT 1
+                   ) AS last_message_preview,
+                   (
+                     SELECT gm.created_at
+                     FROM group_message gm
+                     WHERE gm.class_id = c.id AND gm.deleted = 0
+                     ORDER BY gm.created_at DESC, gm.id DESC
+                     LIMIT 1
+                   ) AS last_message_at
+            FROM school_class c
+            JOIN grade g ON g.id = c.grade_id AND g.deleted = 0
+            WHERE c.deleted = 0
+              AND c.status = 'ENABLED'
+              AND g.deleted = 0
+              AND g.status = 'ENABLED'
+            <if test="!admin">
+              AND c.id IN
+              <foreach collection="classIds" item="classId"
+                       open="(" separator="," close=")">
+                #{classId}
+              </foreach>
+            </if>
+            ORDER BY last_message_at DESC, g.sort_order, c.class_name
+            </script>
+            """)
+    List<GroupConversationVO> selectGroupConversations(
+            @Param("classIds") List<Long> classIds,
+            @Param("admin") boolean admin);
+
+    @Select("""
+            SELECT recent.*
+            FROM (
+                SELECT gm.id,
+                       gm.class_id,
+                       gm.sender_user_id,
+                       u.real_name AS sender_name,
+                       gm.sender_role,
+                       gm.content,
+                       gm.created_at
+                FROM group_message gm
+                JOIN sys_user u ON u.id = gm.sender_user_id AND u.deleted = 0
+                WHERE gm.class_id = #{classId}
+                  AND gm.deleted = 0
+                ORDER BY gm.created_at DESC, gm.id DESC
+                LIMIT #{limit}
+            ) recent
+            ORDER BY recent.created_at, recent.id
+            """)
+    List<GroupMessageVO> selectGroupMessages(
+            @Param("classId") Long classId,
+            @Param("limit") int limit);
 }
 

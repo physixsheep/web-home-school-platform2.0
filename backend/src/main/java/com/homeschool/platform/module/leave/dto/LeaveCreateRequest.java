@@ -25,6 +25,8 @@ public record LeaveCreateRequest(
         @Size(max = 5000, message = "请假原因不能超过 5000 个字符")
         String reason,
 
+        Long studentId,
+
         List<Long> attachmentIds) {
 }
 

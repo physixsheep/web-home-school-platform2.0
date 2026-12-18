@@ -20,6 +20,7 @@ backend/src/main/resources/application-secret.yml
 # Runtime files
 storage/upload/*
 storage/temp/*
+storage/[0-9][0-9][0-9][0-9]/
 !storage/upload/.gitkeep
 !storage/temp/.gitkeep
 backups/

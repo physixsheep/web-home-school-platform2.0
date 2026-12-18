@@ -24,6 +24,7 @@ export interface LeaveRow {
 }
 
 export interface LeaveCreatePayload {
+  studentId?: number
   leaveType: 'SICK' | 'PERSONAL' | 'OTHER'
   startAt: string
   endAt: string

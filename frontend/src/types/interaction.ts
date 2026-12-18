@@ -19,6 +19,7 @@ export interface MessageRow {
   updatedAt: string
   replyCount: number
   lastReplyPreview?: string
+  attachments: FileAttachmentInfo[]
 }
 
 export interface MessageReply {
@@ -28,10 +29,37 @@ export interface MessageReply {
   replierRole: 'TEACHER' | 'STUDENT' | 'PARENT'
   content: string
   createdAt: string
+  attachments: FileAttachmentInfo[]
 }
 
 export interface MessageDetail {
   message: MessageRow
   replies: MessageReply[]
 }
+
+export interface GroupConversation {
+  classId: number
+  gradeName: string
+  className: string
+  lastMessagePreview?: string
+  lastMessageAt?: string
+}
+
+export interface GroupMessage {
+  id: number
+  classId: number
+  senderUserId: number
+  senderName: string
+  senderRole: 'TEACHER' | 'STUDENT' | 'PARENT'
+  content: string
+  attachments: FileAttachmentInfo[]
+  createdAt: string
+}
+
+export interface GroupChat {
+  conversation: GroupConversation
+  messages: GroupMessage[]
+}
+
+import type { FileAttachmentInfo } from './notice'
 

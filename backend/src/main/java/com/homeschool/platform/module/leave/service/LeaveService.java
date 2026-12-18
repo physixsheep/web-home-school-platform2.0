@@ -113,7 +113,9 @@ public class LeaveService {
 
     @Transactional
     public Long create(LeaveCreateRequest request, UserPrincipal principal) {
-        Student student = accessService.requireStudent(principal);
+        Student student = accessService.resolveLeaveApplicant(
+                principal,
+                request.studentId());
         if (!request.endAt().isAfter(request.startAt())) {
             throw new BusinessException("请假结束时间必须晚于开始时间");
         }
@@ -154,10 +156,12 @@ public class LeaveService {
 
     @Transactional
     public void cancel(Long leaveId, UserPrincipal principal) {
-        Student student = accessService.requireStudent(principal);
         LeaveRequest leave = requireLeave(leaveId);
+        Student student = accessService.resolveLeaveApplicant(
+                principal,
+                leave.getStudentId());
         if (!student.getId().equals(leave.getStudentId())) {
-            throw new BusinessException(403, "只能撤销本人的请假申请");
+            throw new BusinessException(403, "只能撤销本人或绑定孩子的请假申请");
         }
         if (!"PENDING".equals(leave.getStatus())) {
             throw new BusinessException(409, "只有待审批请假可以撤销");

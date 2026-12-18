@@ -66,10 +66,10 @@
 
 请假审批管理已完成：
 
-- 学生病假、事假和其他请假申请
+- 学生本人或绑定家长为孩子提交病假、事假和其他请假申请
 - 请假时间、原因和证明附件
 - 重叠请假校验
-- 待审批请假撤销
+- 学生或绑定家长撤销待审批请假
 - 当前班主任批准或驳回
 - 审批意见、审批教师和审批时间
 - 家长按绑定孩子查看请假记录
@@ -118,6 +118,9 @@
 - 教师关闭会话
 - 历史沟通记录和最后回复预览
 - 管理员全校留言审计
+- 普通留言、回复和群聊支持图片及文件附件
+- 每个班级自动形成班级群聊，任课教师、本班学生和绑定家长参与
+- 管理员可只读审计全部班级群聊，跨班教师和家长无法越权查看
 
 数据统计工作台已完成：
 
@@ -189,6 +192,8 @@ mysql --default-character-set=utf8mb4 -u root -p home_school_platform -e "source
 mysql --default-character-set=utf8mb4 -u root -p home_school_platform -e "source database/24_score_enhancements.sql"
 mysql --default-character-set=utf8mb4 -u root -p home_school_platform -e "source database/25_attendance_schema.sql"
 mysql --default-character-set=utf8mb4 -u root -p home_school_platform -e "source database/26_backup_schema.sql"
+mysql --default-character-set=utf8mb4 -u root -p home_school_platform -e "source database/27_interaction_groups.sql"
+mysql --default-character-set=utf8mb4 -u root -p home_school_platform -e "source database/28_parent_leave_permissions.sql"
 ```
 
 如 MySQL 账号不是 `root`，请同时设置：
@@ -371,6 +376,8 @@ pnpm --dir frontend build
 | POST | `/api/v1/messages/{id}/replies` | 会话参与方 |
 | POST | `/api/v1/messages/{id}/read` | 接收教师 |
 | POST | `/api/v1/messages/{id}/close` | 接收教师 |
+| GET | `/api/v1/messages/groups` | 当前用户可访问的班级群聊 |
+| GET/POST | `/api/v1/messages/groups/{classId}` | 群聊消息查询与发送 |
 | GET | `/api/v1/dashboard/admin` | 管理员 |
 | GET | `/api/v1/dashboard/teacher` | 教师 |
 | GET | `/api/v1/statistics/overview` | 管理员 |

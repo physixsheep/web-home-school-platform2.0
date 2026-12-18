@@ -1,11 +1,14 @@
 package com.homeschool.platform.module.interaction.dto;
 
-import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
 
+import java.util.List;
+
 public record MessageReplyRequest(
-        @NotBlank(message = "回复内容不能为空")
         @Size(max = 10000, message = "回复内容不能超过 10000 个字符")
-        String content) {
+        String content,
+
+        @Size(max = 10, message = "每次最多上传 10 个图片或文件")
+        List<Long> attachmentIds) {
 }
 

@@ -69,6 +69,35 @@ public class LeaveAccessService {
         return requestedStudentId;
     }
 
+    public Student resolveLeaveApplicant(
+            UserPrincipal principal,
+            Long requestedStudentId) {
+        if (principal.getRoles().contains(RoleCodes.STUDENT)) {
+            return requireStudent(principal);
+        }
+        if (!principal.getRoles().contains(RoleCodes.PARENT)) {
+            throw new BusinessException(403, "只有学生或家长可以提交请假申请");
+        }
+        if (requestedStudentId == null) {
+            throw new BusinessException("家长提交请假申请时必须选择孩子");
+        }
+        Parent parent = parentMapper.selectOne(
+                Wrappers.<Parent>lambdaQuery()
+                        .eq(Parent::getUserId, principal.getUserId()));
+        if (parent == null || parentStudentMapper.selectCount(
+                Wrappers.<ParentStudent>lambdaQuery()
+                        .eq(ParentStudent::getParentId, parent.getId())
+                        .eq(ParentStudent::getStudentId, requestedStudentId)
+                        .eq(ParentStudent::getStatus, "ACTIVE")) == 0) {
+            throw new BusinessException(403, "只能为本人绑定孩子提交请假申请");
+        }
+        Student student = studentMapper.selectById(requestedStudentId);
+        if (student == null || !"ACTIVE".equals(student.getStatus())) {
+            throw new BusinessException(404, "学生不存在或已停用");
+        }
+        return student;
+    }
+
     public List<Long> homeroomClassIds(UserPrincipal principal) {
         Teacher teacher = requireTeacher(principal);
         LocalDate today = LocalDate.now();

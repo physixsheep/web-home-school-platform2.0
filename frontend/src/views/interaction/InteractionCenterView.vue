@@ -1,19 +1,30 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, reactive, ref } from 'vue'
-import { ElMessage, type FormInstance, type FormRules } from 'element-plus'
+import {
+  ElMessage,
+  type FormInstance,
+  type FormRules,
+  type UploadRequestOptions,
+} from 'element-plus'
 
 import { assignmentApi } from '../../api/assignment'
+import { fileApi } from '../../api/file'
 import { interactionApi } from '../../api/interaction'
+import GroupChatPanel from '../../components/GroupChatPanel.vue'
+import MessageAttachmentList from '../../components/MessageAttachmentList.vue'
 import { useAuthStore } from '../../stores/auth'
 import type { EntityOption } from '../../types/organization'
 import type { MessageDetail, MessageRow } from '../../types/interaction'
+import type { FileAttachmentInfo } from '../../types/notice'
 
 const auth = useAuthStore()
 const isParent = computed(() => auth.primaryRole === 'PARENT')
+const viewMode = ref<'direct' | 'group'>('direct')
 const rows = ref<MessageRow[]>([])
 const total = ref(0)
 const loading = ref(false)
 const sending = ref(false)
+const uploading = ref(false)
 const children = ref<{ id: number; label: string; secondary?: string }[]>([])
 const selectedStudentId = ref<number>()
 const teachers = ref<EntityOption[]>([])
@@ -33,11 +44,14 @@ const composeForm = reactive({
 const composeRules: FormRules<typeof composeForm> = {
   teacherId: [{ required: true, message: '请选择接收教师', trigger: 'change' }],
   subject: [{ required: true, message: '请输入留言主题', trigger: 'blur' }],
-  content: [{ required: true, message: '请输入留言内容', trigger: 'blur' }],
 }
+const composeAttachments = ref<FileAttachmentInfo[]>([])
+const composeNewIds = ref<number[]>([])
 const detailVisible = ref(false)
 const detail = ref<MessageDetail | null>(null)
 const replyContent = ref('')
+const replyAttachments = ref<FileAttachmentInfo[]>([])
+const replyNewIds = ref<number[]>([])
 const threadElement = ref<HTMLDivElement>()
 
 const statusMap: Record<
@@ -99,12 +113,18 @@ function openCompose() {
   composeForm.teacherId = teachers.value[0]?.id
   composeForm.subject = ''
   composeForm.content = ''
+  composeAttachments.value = []
+  composeNewIds.value = []
   composeVisible.value = true
 }
 
 async function submitMessage() {
   const valid = await composeFormRef.value?.validate().catch(() => false)
   if (!valid || !composeForm.teacherId) {
+    return
+  }
+  if (!composeForm.content.trim() && composeAttachments.value.length === 0) {
+    ElMessage.warning('请填写留言内容或上传图片、文件')
     return
   }
   if (isParent.value && !selectedStudentId.value) {
@@ -118,7 +138,9 @@ async function submitMessage() {
       teacherId: composeForm.teacherId,
       subject: composeForm.subject,
       content: composeForm.content,
+      attachmentIds: composeAttachments.value.map((item) => item.id),
     })
+    composeNewIds.value = []
     composeVisible.value = false
     ElMessage.success('留言已发送')
     await loadData()
@@ -127,7 +149,75 @@ async function submitMessage() {
   }
 }
 
+async function uploadAttachment(request: UploadRequestOptions) {
+  uploading.value = true
+  try {
+    const uploaded = await fileApi.upload(request.file)
+    request.onSuccess(uploaded)
+    return uploaded
+  } catch {
+    // The HTTP interceptor displays the request error.
+    return null
+  } finally {
+    uploading.value = false
+  }
+}
+
+async function handleComposeUpload(request: UploadRequestOptions) {
+  const uploaded = await uploadAttachment(request)
+  if (!uploaded) {
+    return
+  }
+  composeAttachments.value.push(uploaded)
+  composeNewIds.value.push(uploaded.id)
+}
+
+async function handleReplyUpload(request: UploadRequestOptions) {
+  const uploaded = await uploadAttachment(request)
+  if (!uploaded) {
+    return
+  }
+  replyAttachments.value.push(uploaded)
+  replyNewIds.value.push(uploaded.id)
+}
+
+async function removeComposeAttachment(attachment: FileAttachmentInfo) {
+  if (composeNewIds.value.includes(attachment.id)) {
+    await fileApi.deleteTemp(attachment.id).catch(() => undefined)
+    composeNewIds.value = composeNewIds.value.filter((id) => id !== attachment.id)
+  }
+  composeAttachments.value = composeAttachments.value.filter(
+    (item) => item.id !== attachment.id,
+  )
+}
+
+async function removeReplyAttachment(attachment: FileAttachmentInfo) {
+  if (replyNewIds.value.includes(attachment.id)) {
+    await fileApi.deleteTemp(attachment.id).catch(() => undefined)
+    replyNewIds.value = replyNewIds.value.filter((id) => id !== attachment.id)
+  }
+  replyAttachments.value = replyAttachments.value.filter(
+    (item) => item.id !== attachment.id,
+  )
+}
+
+async function cleanupComposeAttachments() {
+  for (const id of composeNewIds.value) {
+    await fileApi.deleteTemp(id).catch(() => undefined)
+  }
+  composeNewIds.value = []
+}
+
+async function cleanupReplyAttachments() {
+  for (const id of replyNewIds.value) {
+    await fileApi.deleteTemp(id).catch(() => undefined)
+  }
+  replyNewIds.value = []
+  replyAttachments.value = []
+}
+
 async function openDetail(row: MessageRow) {
+  await cleanupReplyAttachments()
   detail.value = await interactionApi.detail(row.id)
   replyContent.value = ''
   detailVisible.value = true
@@ -138,13 +228,23 @@ async function openDetail(row: MessageRow) {
 }
 
 async function sendReply() {
-  if (!detail.value || !replyContent.value.trim()) {
+  if (
+    !detail.value ||
+    (!replyContent.value.trim() && replyAttachments.value.length === 0)
+  ) {
+    ElMessage.warning('请输入回复内容或上传图片、文件')
     return
   }
   sending.value = true
   try {
-    await interactionApi.reply(detail.value.message.id, replyContent.value)
+    await interactionApi.reply(
+      detail.value.message.id,
+      replyContent.value,
+      replyAttachments.value.map((item) => item.id),
+    )
     replyContent.value = ''
+    replyAttachments.value = []
+    replyNewIds.value = []
     detail.value = await interactionApi.detail(detail.value.message.id)
     await loadData()
     await nextTick()
@@ -174,8 +274,12 @@ onMounted(async () => {
         <p>向孩子当前班级的教师发送留言，并查看教师回复。</p>
       </div>
       <div class="heading-actions">
+        <ElRadioGroup v-model="viewMode">
+          <ElRadioButton value="direct">教师留言</ElRadioButton>
+          <ElRadioButton value="group">班级群聊</ElRadioButton>
+        </ElRadioGroup>
         <ElSelect
-          v-if="isParent"
+          v-if="isParent && viewMode === 'direct'"
           v-model="selectedStudentId"
           placeholder="选择孩子"
           style="width: 220px"
@@ -188,10 +292,13 @@ onMounted(async () => {
             :value="child.id"
           />
         </ElSelect>
-        <ElButton type="primary" @click="openCompose">发起留言</ElButton>
+        <ElButton v-if="viewMode === 'direct'" type="primary" @click="openCompose">
+          发起留言
+        </ElButton>
       </div>
     </header>
 
+    <template v-if="viewMode === 'direct'">
     <ElEmpty
       v-if="isParent && children.length === 0"
       description="当前账号尚未绑定学生"
@@ -254,7 +361,12 @@ onMounted(async () => {
       </div>
     </div>
 
-    <ElDialog v-model="composeVisible" title="发起家校留言" width="620px">
+    <ElDialog
+      v-model="composeVisible"
+      title="发起家校留言"
+      width="620px"
+      @closed="cleanupComposeAttachments"
+    >
       <ElForm ref="composeFormRef" :model="composeForm" :rules="composeRules" label-width="90px">
         <ElFormItem label="接收教师" prop="teacherId">
           <ElSelect
@@ -283,6 +395,39 @@ onMounted(async () => {
             type="textarea"
           />
         </ElFormItem>
+        <ElFormItem label="图片和文件">
+          <div class="compose-attachments">
+            <div class="upload-actions">
+              <ElUpload
+                accept=".jpg,.jpeg,.png,.gif,.webp"
+                :disabled="uploading"
+                :http-request="handleComposeUpload"
+                :show-file-list="false"
+              >
+                <ElButton :loading="uploading" plain>上传图片</ElButton>
+              </ElUpload>
+              <ElUpload
+                accept=".pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt"
+                :disabled="uploading"
+                :http-request="handleComposeUpload"
+                :show-file-list="false"
+              >
+                <ElButton :loading="uploading" plain>上传文件</ElButton>
+              </ElUpload>
+            </div>
+            <div v-if="composeAttachments.length" class="pending-list">
+              <ElTag
+                v-for="attachment in composeAttachments"
+                :key="attachment.id"
+                closable
+                type="info"
+                @close="removeComposeAttachment(attachment)"
+              >
+                {{ attachment.originalName }}
+              </ElTag>
+            </div>
+          </div>
+        </ElFormItem>
       </ElForm>
       <template #footer>
         <div class="dialog-footer">
@@ -292,7 +437,12 @@ onMounted(async () => {
       </template>
     </ElDialog>
 
-    <ElDrawer v-model="detailVisible" size="680px" :with-header="false">
+    <ElDrawer
+      v-model="detailVisible"
+      size="680px"
+      :with-header="false"
+      @closed="cleanupReplyAttachments"
+    >
       <template v-if="detail">
         <div class="thread-heading">
           <div>
@@ -309,7 +459,8 @@ onMounted(async () => {
         <div ref="threadElement" class="thread">
           <div class="bubble initiator">
             <span>{{ detail.message.senderName }}</span>
-            <p>{{ detail.message.content }}</p>
+            <p v-if="detail.message.content">{{ detail.message.content }}</p>
+            <MessageAttachmentList :attachments="detail.message.attachments" />
             <small>{{ formatDate(detail.message.createdAt) }}</small>
           </div>
           <div
@@ -319,18 +470,48 @@ onMounted(async () => {
             :class="{ teacher: reply.replierRole === 'TEACHER' }"
           >
             <span>{{ reply.replierName }}</span>
-            <p>{{ reply.content }}</p>
+            <p v-if="reply.content">{{ reply.content }}</p>
+            <MessageAttachmentList :attachments="reply.attachments" />
             <small>{{ formatDate(reply.createdAt) }}</small>
           </div>
         </div>
         <div v-if="detail.message.status !== 'CLOSED'" class="reply-box">
-          <ElInput
-            v-model="replyContent"
-            maxlength="10000"
-            :rows="3"
-            placeholder="继续回复..."
-            type="textarea"
-          />
+          <div class="reply-editor">
+            <ElInput
+              v-model="replyContent"
+              maxlength="10000"
+              :rows="3"
+              placeholder="继续回复..."
+              type="textarea"
+            />
+            <div class="reply-tools">
+              <ElUpload
+                accept=".jpg,.jpeg,.png,.gif,.webp"
+                :disabled="uploading"
+                :http-request="handleReplyUpload"
+                :show-file-list="false"
+              >
+                <ElButton :loading="uploading" plain size="small">上传图片</ElButton>
+              </ElUpload>
+              <ElUpload
+                accept=".pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt"
+                :disabled="uploading"
+                :http-request="handleReplyUpload"
+                :show-file-list="false"
+              >
+                <ElButton :loading="uploading" plain size="small">上传文件</ElButton>
+              </ElUpload>
+              <ElTag
+                v-for="attachment in replyAttachments"
+                :key="attachment.id"
+                closable
+                type="info"
+                @close="removeReplyAttachment(attachment)"
+              >
+                {{ attachment.originalName }}
+              </ElTag>
+            </div>
+          </div>
           <ElButton :loading="sending" type="primary" @click="sendReply">发送回复</ElButton>
         </div>
         <ElAlert
@@ -341,12 +522,17 @@ onMounted(async () => {
         />
       </template>
     </ElDrawer>
+    </template>
+    <GroupChatPanel v-else />
   </section>
 </template>
 
 <style scoped>
 .heading-actions {
   display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
   gap: 12px;
 }
 
@@ -488,6 +674,33 @@ onMounted(async () => {
   align-items: end;
   padding-top: 18px;
   border-top: 1px solid #edf1f7;
+}
+
+.compose-attachments {
+  width: 100%;
+}
+
+.upload-actions,
+.reply-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.pending-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.reply-editor {
+  min-width: 0;
+}
+
+.reply-tools {
+  margin-top: 9px;
 }
 </style>
 

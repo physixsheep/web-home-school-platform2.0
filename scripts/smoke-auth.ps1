@@ -440,6 +440,36 @@ try {
             throw "Failed to create backup tables and permissions."
         }
 
+        $groupMessageSchemaExitCode = Invoke-NativeCommand `
+            -FilePath $mysql `
+            -Arguments @(
+                "--protocol=TCP",
+                "--host=127.0.0.1",
+                "--port=$mysqlPort",
+                "--user=root",
+                "--default-character-set=utf8mb4",
+                "home_school_platform",
+                "--execute=source database/27_interaction_groups.sql"
+            )
+        if ($groupMessageSchemaExitCode -ne 0) {
+            throw "Failed to create class group chat schema and permissions."
+        }
+
+        $parentLeaveMigrationExitCode = Invoke-NativeCommand `
+            -FilePath $mysql `
+            -Arguments @(
+                "--protocol=TCP",
+                "--host=127.0.0.1",
+                "--port=$mysqlPort",
+                "--user=root",
+                "--default-character-set=utf8mb4",
+                "home_school_platform",
+                "--execute=source database/28_parent_leave_permissions.sql"
+            )
+        if ($parentLeaveMigrationExitCode -ne 0) {
+            throw "Failed to grant parent leave submission permissions."
+        }
+
         $growthSchemaExitCode = Invoke-NativeCommand `
             -FilePath $mysql `
             -Arguments @(
@@ -2250,6 +2280,50 @@ try {
         throw "An overlapping leave request was not rejected."
     }
 
+    $parentLeaveStart = (Get-Date).Date.AddDays(70).AddHours(8)
+    $parentLeaveEnd = $parentLeaveStart.AddHours(6)
+    $parentCreatedLeave = Invoke-JsonPost `
+        -Uri "$baseUrl/api/v1/leaves" `
+        -Token $parentToken `
+        -Body @{
+            studentId = 1
+            leaveType = "PERSONAL"
+            startAt = $parentLeaveStart.ToString("yyyy-MM-ddTHH:mm:ss")
+            endAt = $parentLeaveEnd.ToString("yyyy-MM-ddTHH:mm:ss")
+            reason = "Parent submitted leave request"
+            attachmentIds = @()
+        }
+    if (-not $parentCreatedLeave.data.id) {
+        throw "A bound parent could not submit a leave request for the child."
+    }
+    $unboundParentLeaveStatus = Get-HttpStatus {
+        Invoke-JsonPost `
+            -Uri "$baseUrl/api/v1/leaves" `
+            -Token $parentToken `
+            -Body @{
+                studentId = 999
+                leaveType = "OTHER"
+                startAt = $parentLeaveStart.ToString("yyyy-MM-ddTHH:mm:ss")
+                endAt = $parentLeaveEnd.ToString("yyyy-MM-ddTHH:mm:ss")
+                reason = "Unbound child leave"
+                attachmentIds = @()
+            }
+    }
+    if ($unboundParentLeaveStatus -ne 403) {
+        throw "A parent submitted leave for an unbound student."
+    }
+    Invoke-JsonPost `
+        -Uri "$baseUrl/api/v1/leaves/$($parentCreatedLeave.data.id)/cancel" `
+        -Token $parentToken `
+        -Body @{} | Out-Null
+    $parentCancelledLeave = Invoke-RestMethod `
+        -Method Get `
+        -Uri "$baseUrl/api/v1/leaves/$($parentCreatedLeave.data.id)" `
+        -Headers @{ Authorization = "Bearer $parentToken" }
+    if ($parentCancelledLeave.data.status -ne "CANCELLED") {
+        throw "Parent could not cancel the pending leave request."
+    }
+
     $leaveApprovalPage = Invoke-RestMethod `
         -Method Get `
         -Uri "$baseUrl/api/v1/leaves/approval?page=1&size=20&status=PENDING" `
@@ -2507,6 +2581,43 @@ try {
     if ($parentTeacherOptions.data.Count -lt 1) {
         throw "Parent message teacher options were empty."
     }
+    $messageImageSource = Join-Path $runRoot "message-image.png"
+    $messageImageBytes = [Convert]::FromBase64String(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=")
+    [IO.File]::WriteAllBytes($messageImageSource, $messageImageBytes)
+    $messageImageRaw = & curl.exe `
+        --silent `
+        --show-error `
+        --request POST `
+        --header "Authorization: Bearer $parentToken" `
+        --form "file=@$messageImageSource;type=image/png" `
+        "$baseUrl/api/v1/files"
+    if ($LASTEXITCODE -ne 0) {
+        throw "Parent message image upload failed."
+    }
+    $messageImage = $messageImageRaw | ConvertFrom-Json
+    if ($messageImage.code -ne 0) {
+        throw "Parent did not receive permission to upload message images."
+    }
+    $teacherReplySource = Join-Path $runRoot "teacher-reply-smoke.txt"
+    [IO.File]::WriteAllText(
+        $teacherReplySource,
+        "teacher reply file",
+        [Text.Encoding]::UTF8)
+    $teacherReplyFileRaw = & curl.exe `
+        --silent `
+        --show-error `
+        --request POST `
+        --header "Authorization: Bearer $teacherToken" `
+        --form "file=@$teacherReplySource;type=text/plain" `
+        "$baseUrl/api/v1/files"
+    if ($LASTEXITCODE -ne 0) {
+        throw "Teacher reply file upload failed."
+    }
+    $teacherReplyFile = $teacherReplyFileRaw | ConvertFrom-Json
+    if ($teacherReplyFile.code -ne 0) {
+        throw "Teacher reply file upload did not succeed."
+    }
     $studentMessage = Invoke-JsonPost `
         -Uri "$baseUrl/api/v1/messages" `
         -Token $studentToken `
@@ -2524,6 +2635,7 @@ try {
             teacherId = 1
             subject = "ParentMessage$suffix"
             content = "Parent interaction smoke message."
+            attachmentIds = @($messageImage.data.id)
         }
     $invalidTeacherMessageStatus = Get-HttpStatus {
         Invoke-JsonPost `
@@ -2568,17 +2680,40 @@ try {
     Invoke-JsonPost `
         -Uri "$baseUrl/api/v1/messages/$($parentMessage.data.id)/replies" `
         -Token $teacherToken `
-        -Body @{ content = "Teacher reply for parent smoke test." } | Out-Null
+        -Body @{
+            content = "Teacher reply for parent smoke test."
+            attachmentIds = @($teacherReplyFile.data.id)
+        } | Out-Null
     $parentThread = Invoke-RestMethod `
         -Method Get `
         -Uri "$baseUrl/api/v1/messages/$($parentMessage.data.id)" `
         -Headers @{ Authorization = "Bearer $parentToken" }
     $parentThreadFailed = (
         $parentThread.data.message.status -ne "REPLIED" -or
-        $parentThread.data.replies.Count -lt 1
+        $parentThread.data.replies.Count -lt 1 -or
+        @($parentThread.data.message.attachments).Count -lt 1 -or
+        @($parentThread.data.replies[0].attachments).Count -lt 1
     )
     if ($parentThreadFailed) {
         throw "Parent could not see the teacher reply."
+    }
+    $parentImageDownloadStatus = & curl.exe `
+        --silent `
+        --output NUL `
+        --write-out "%{http_code}" `
+        --header "Authorization: Bearer $parentToken" `
+        "$baseUrl/api/v1/files/$($messageImage.data.id)/download"
+    if ($parentImageDownloadStatus -ne "200") {
+        throw "Parent could not download the image attached to the message."
+    }
+    $studentParentImageStatus = & curl.exe `
+        --silent `
+        --output NUL `
+        --write-out "%{http_code}" `
+        --header "Authorization: Bearer $studentToken" `
+        "$baseUrl/api/v1/files/$($messageImage.data.id)/download"
+    if ($studentParentImageStatus -ne 403) {
+        throw "A student downloaded an attachment from a non-participant message."
     }
     Invoke-JsonPost `
         -Uri "$baseUrl/api/v1/messages/$($parentMessage.data.id)/replies" `
@@ -2620,6 +2755,128 @@ try {
         -Headers $adminHeaders
     if ($adminMessages.data.total -lt 2) {
         throw "Administrator message audit list failed."
+    }
+
+    $groupImageRaw = & curl.exe `
+        --silent `
+        --show-error `
+        --request POST `
+        --header "Authorization: Bearer $parentToken" `
+        --form "file=@$messageImageSource;type=image/png" `
+        "$baseUrl/api/v1/files"
+    if ($LASTEXITCODE -ne 0) {
+        throw "Parent group image upload failed."
+    }
+    $groupImage = $groupImageRaw | ConvertFrom-Json
+    $groupFileSource = Join-Path $runRoot "group-chat-file.txt"
+    [IO.File]::WriteAllText(
+        $groupFileSource,
+        "class group chat file",
+        [Text.Encoding]::UTF8)
+    $groupFileRaw = & curl.exe `
+        --silent `
+        --show-error `
+        --request POST `
+        --header "Authorization: Bearer $teacherToken" `
+        --form "file=@$groupFileSource;type=text/plain" `
+        "$baseUrl/api/v1/files"
+    if ($LASTEXITCODE -ne 0) {
+        throw "Teacher group file upload failed."
+    }
+    $groupFile = $groupFileRaw | ConvertFrom-Json
+
+    $studentGroups = Invoke-RestMethod `
+        -Method Get `
+        -Uri "$baseUrl/api/v1/messages/groups" `
+        -Headers @{ Authorization = "Bearer $studentToken" }
+    $studentClassGroup = $studentGroups.data |
+        Where-Object { $_.classId -eq 1 } |
+        Select-Object -First 1
+    if (-not $studentClassGroup) {
+        throw "Student class group chat was not accessible."
+    }
+    $parentGroups = Invoke-RestMethod `
+        -Method Get `
+        -Uri "$baseUrl/api/v1/messages/groups" `
+        -Headers @{ Authorization = "Bearer $parentToken" }
+    if (@($parentGroups.data | Where-Object { $_.classId -eq 1 }).Count -ne 1) {
+        throw "Bound parent did not receive access to the child's class group."
+    }
+    $parentGroupMessage = Invoke-JsonPost `
+        -Uri "$baseUrl/api/v1/messages/groups/1" `
+        -Token $parentToken `
+        -Body @{
+            content = ""
+            attachmentIds = @($groupImage.data.id)
+        }
+    $teacherGroupMessage = Invoke-JsonPost `
+        -Uri "$baseUrl/api/v1/messages/groups/1" `
+        -Token $teacherToken `
+        -Body @{
+            content = "Teacher group chat smoke message $suffix"
+            attachmentIds = @($groupFile.data.id)
+        }
+    $studentGroupChat = Invoke-RestMethod `
+        -Method Get `
+        -Uri "$baseUrl/api/v1/messages/groups/1?limit=100" `
+        -Headers @{ Authorization = "Bearer $studentToken" }
+    $studentSeesParentGroupMessage = @(
+        $studentGroupChat.data.messages |
+            Where-Object {
+                $_.id -eq $parentGroupMessage.data.id -and
+                @($_.attachments).Count -eq 1
+            }
+    ).Count -eq 1
+    $studentSeesTeacherGroupMessage = @(
+        $studentGroupChat.data.messages |
+            Where-Object {
+                $_.id -eq $teacherGroupMessage.data.id -and
+                @($_.attachments).Count -eq 1
+            }
+    ).Count -eq 1
+    if (-not $studentSeesParentGroupMessage -or -not $studentSeesTeacherGroupMessage) {
+        throw "Class group messages or their attachments were not visible to the student."
+    }
+    $studentGroupImageStatus = & curl.exe `
+        --silent `
+        --output NUL `
+        --write-out "%{http_code}" `
+        --header "Authorization: Bearer $studentToken" `
+        "$baseUrl/api/v1/files/$($groupImage.data.id)/download"
+    if ($studentGroupImageStatus -ne "200") {
+        throw "Student could not download an image from the class group chat."
+    }
+    $otherTeacherGroupStatus = Get-HttpStatus {
+        Invoke-RestMethod `
+            -Method Get `
+            -Uri "$baseUrl/api/v1/messages/groups/1" `
+            -Headers @{ Authorization = "Bearer $otherTeacherToken" }
+    }
+    if ($otherTeacherGroupStatus -ne 403) {
+        throw "A teacher outside the class accessed its group chat."
+    }
+    $adminGroups = Invoke-RestMethod `
+        -Method Get `
+        -Uri "$baseUrl/api/v1/messages/groups" `
+        -Headers $adminHeaders
+    if (@($adminGroups.data | Where-Object { $_.classId -eq 1 }).Count -ne 1) {
+        throw "Administrator group chat audit list was incomplete."
+    }
+    $adminGroupRead = Invoke-RestMethod `
+        -Method Get `
+        -Uri "$baseUrl/api/v1/messages/groups/1" `
+        -Headers $adminHeaders
+    if ($adminGroupRead.data.messages.Count -lt 2) {
+        throw "Administrator could not read class group messages."
+    }
+    $adminGroupSendStatus = Get-HttpStatus {
+        Invoke-JsonPost `
+            -Uri "$baseUrl/api/v1/messages/groups/1" `
+            -Token $adminToken `
+            -Body @{ content = "Administrator must be read-only."; attachmentIds = @() }
+    }
+    if ($adminGroupSendStatus -ne 403) {
+        throw "An administrator could send a class group message."
     }
 
     $adminDashboard = Invoke-RestMethod `
@@ -3057,6 +3314,7 @@ try {
         LeaveOverlapConcurrency = "PASS"
         HomeroomAuthorization = "PASS"
         LeaveCancelAndParentScope = "PASS"
+        ParentLeaveSubmission = "PASS"
         GrowthArchiveWorkflow = "PASS"
         GrowthParentVisibility = "PASS"
         GrowthHomeroomAuthorization = "PASS"
@@ -3065,6 +3323,8 @@ try {
         InteractionParticipantScope = "PASS"
         InteractionReplyLifecycle = "PASS"
         InteractionAudit = "PASS"
+        MessageImageAndFileUpload = "PASS"
+        ClassGroupChat = "PASS"
         AdminDashboardStatistics = "PASS"
         TeacherDashboardStatistics = "PASS"
         DashboardAuthorization = "PASS"

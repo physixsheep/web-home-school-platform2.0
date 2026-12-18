@@ -24,4 +24,6 @@ SOURCE database/23_assignment_enhancements.sql;
 SOURCE database/24_score_enhancements.sql;
 SOURCE database/25_attendance_schema.sql;
 SOURCE database/26_backup_schema.sql;
+SOURCE database/27_interaction_groups.sql;
+SOURCE database/28_parent_leave_permissions.sql;
 

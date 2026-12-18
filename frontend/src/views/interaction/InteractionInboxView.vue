@@ -1,17 +1,27 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, reactive, ref } from 'vue'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import {
+  ElMessage,
+  ElMessageBox,
+  type UploadRequestOptions,
+} from 'element-plus'
 
+import { fileApi } from '../../api/file'
 import { interactionApi } from '../../api/interaction'
+import GroupChatPanel from '../../components/GroupChatPanel.vue'
+import MessageAttachmentList from '../../components/MessageAttachmentList.vue'
 import { useAuthStore } from '../../stores/auth'
 import type { MessageDetail, MessageRow } from '../../types/interaction'
+import type { FileAttachmentInfo } from '../../types/notice'
 
 const auth = useAuthStore()
 const isTeacher = computed(() => auth.primaryRole === 'TEACHER')
+const viewMode = ref<'direct' | 'group'>('direct')
 const rows = ref<MessageRow[]>([])
 const total = ref(0)
 const loading = ref(false)
 const sending = ref(false)
+const uploading = ref(false)
 const query = reactive({
   keyword: '',
   status: '',
@@ -21,6 +31,8 @@ const query = reactive({
 const detailVisible = ref(false)
 const detail = ref<MessageDetail | null>(null)
 const replyContent = ref('')
+const replyAttachments = ref<FileAttachmentInfo[]>([])
+const replyNewIds = ref<number[]>([])
 const threadElement = ref<HTMLDivElement>()
 
 const statusMap: Record<
@@ -61,6 +73,7 @@ function resetFilters() {
 }
 
 async function openDetail(row: MessageRow) {
+  await cleanupReplyAttachments()
   if (isTeacher.value && row.status === 'UNREAD') {
     await interactionApi.markRead(row.id)
   }
@@ -74,14 +87,56 @@ async function openDetail(row: MessageRow) {
   }
 }
 
+async function handleReplyUpload(request: UploadRequestOptions) {
+  uploading.value = true
+  try {
+    const uploaded = await fileApi.upload(request.file)
+    replyAttachments.value.push(uploaded)
+    replyNewIds.value.push(uploaded.id)
+    request.onSuccess(uploaded)
+  } catch {
+    // The HTTP interceptor displays the request error.
+  } finally {
+    uploading.value = false
+  }
+}
+
+async function removeReplyAttachment(attachment: FileAttachmentInfo) {
+  if (replyNewIds.value.includes(attachment.id)) {
+    await fileApi.deleteTemp(attachment.id).catch(() => undefined)
+    replyNewIds.value = replyNewIds.value.filter((id) => id !== attachment.id)
+  }
+  replyAttachments.value = replyAttachments.value.filter(
+    (item) => item.id !== attachment.id,
+  )
+}
+
+async function cleanupReplyAttachments() {
+  for (const id of replyNewIds.value) {
+    await fileApi.deleteTemp(id).catch(() => undefined)
+  }
+  replyNewIds.value = []
+  replyAttachments.value = []
+}
+
 async function sendReply() {
-  if (!detail.value || !replyContent.value.trim()) {
+  if (
+    !detail.value ||
+    (!replyContent.value.trim() && replyAttachments.value.length === 0)
+  ) {
+    ElMessage.warning('请输入回复内容或上传图片、文件')
     return
   }
   sending.value = true
   try {
-    await interactionApi.reply(detail.value.message.id, replyContent.value)
+    await interactionApi.reply(
+      detail.value.message.id,
+      replyContent.value,
+      replyAttachments.value.map((item) => item.id),
+    )
     replyContent.value = ''
+    replyAttachments.value = []
+    replyNewIds.value = []
     detail.value = await interactionApi.detail(detail.value.message.id)
     await loadData()
     await nextTick()
@@ -128,8 +183,13 @@ onMounted(loadData)
           {{ isTeacher ? '查看家长和学生留言，回复问题并管理会话状态。' : '查看全校家校沟通记录。' }}
         </p>
       </div>
+      <ElRadioGroup v-model="viewMode">
+        <ElRadioButton value="direct">教师留言</ElRadioButton>
+        <ElRadioButton value="group">班级群聊</ElRadioButton>
+      </ElRadioGroup>
     </header>
 
+    <template v-if="viewMode === 'direct'">
     <div class="data-card">
       <div class="filter-bar">
         <ElInput
@@ -199,7 +259,12 @@ onMounted(loadData)
       </div>
     </div>
 
-    <ElDrawer v-model="detailVisible" size="700px" :with-header="false">
+    <ElDrawer
+      v-model="detailVisible"
+      size="700px"
+      :with-header="false"
+      @closed="cleanupReplyAttachments"
+    >
       <template v-if="detail">
         <div class="thread-heading">
           <div>
@@ -226,7 +291,8 @@ onMounted(loadData)
         <div ref="threadElement" class="thread">
           <div class="bubble initiator">
             <span>{{ detail.message.senderName }}</span>
-            <p>{{ detail.message.content }}</p>
+            <p v-if="detail.message.content">{{ detail.message.content }}</p>
+            <MessageAttachmentList :attachments="detail.message.attachments" />
             <small>{{ formatDate(detail.message.createdAt) }}</small>
           </div>
           <div
@@ -236,18 +302,48 @@ onMounted(loadData)
             :class="{ teacher: reply.replierRole === 'TEACHER' }"
           >
             <span>{{ reply.replierName }}</span>
-            <p>{{ reply.content }}</p>
+            <p v-if="reply.content">{{ reply.content }}</p>
+            <MessageAttachmentList :attachments="reply.attachments" />
             <small>{{ formatDate(reply.createdAt) }}</small>
           </div>
         </div>
         <div v-if="isTeacher && detail.message.status !== 'CLOSED'" class="reply-box">
-          <ElInput
-            v-model="replyContent"
-            maxlength="10000"
-            :rows="3"
-            placeholder="输入回复内容..."
-            type="textarea"
-          />
+          <div class="reply-editor">
+            <ElInput
+              v-model="replyContent"
+              maxlength="10000"
+              :rows="3"
+              placeholder="输入回复内容..."
+              type="textarea"
+            />
+            <div class="reply-tools">
+              <ElUpload
+                accept=".jpg,.jpeg,.png,.gif,.webp"
+                :disabled="uploading"
+                :http-request="handleReplyUpload"
+                :show-file-list="false"
+              >
+                <ElButton :loading="uploading" plain size="small">上传图片</ElButton>
+              </ElUpload>
+              <ElUpload
+                accept=".pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt"
+                :disabled="uploading"
+                :http-request="handleReplyUpload"
+                :show-file-list="false"
+              >
+                <ElButton :loading="uploading" plain size="small">上传文件</ElButton>
+              </ElUpload>
+              <ElTag
+                v-for="attachment in replyAttachments"
+                :key="attachment.id"
+                closable
+                type="info"
+                @close="removeReplyAttachment(attachment)"
+              >
+                {{ attachment.originalName }}
+              </ElTag>
+            </div>
+          </div>
           <ElButton :loading="sending" type="primary" @click="sendReply">发送回复</ElButton>
         </div>
         <ElAlert
@@ -264,6 +360,8 @@ onMounted(loadData)
         />
       </template>
     </ElDrawer>
+    </template>
+    <GroupChatPanel v-else />
   </section>
 </template>
 
@@ -349,6 +447,18 @@ onMounted(loadData)
   align-items: end;
   padding-top: 18px;
   border-top: 1px solid #edf1f7;
+}
+
+.reply-editor {
+  min-width: 0;
+}
+
+.reply-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 9px;
 }
 </style>
 

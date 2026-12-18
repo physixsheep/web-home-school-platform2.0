@@ -19,6 +19,13 @@ import com.homeschool.platform.module.leave.service.LeaveAccessService;
 import com.homeschool.platform.module.growth.entity.GrowthRecord;
 import com.homeschool.platform.module.growth.mapper.GrowthRecordMapper;
 import com.homeschool.platform.module.growth.service.GrowthAccessService;
+import com.homeschool.platform.module.interaction.entity.GroupMessage;
+import com.homeschool.platform.module.interaction.entity.InteractionMessage;
+import com.homeschool.platform.module.interaction.entity.MessageReply;
+import com.homeschool.platform.module.interaction.mapper.GroupMessageMapper;
+import com.homeschool.platform.module.interaction.mapper.InteractionMessageMapper;
+import com.homeschool.platform.module.interaction.mapper.MessageReplyMapper;
+import com.homeschool.platform.module.interaction.service.MessageAccessService;
 import com.homeschool.platform.security.UserPrincipal;
 import org.springframework.core.io.FileSystemResource;
 import org.springframework.core.io.Resource;
@@ -45,6 +52,10 @@ public class FileAttachmentService {
     private final LeaveAccessService leaveAccessService;
     private final GrowthRecordMapper growthMapper;
     private final GrowthAccessService growthAccessService;
+    private final InteractionMessageMapper interactionMessageMapper;
+    private final MessageReplyMapper messageReplyMapper;
+    private final GroupMessageMapper groupMessageMapper;
+    private final MessageAccessService messageAccessService;
 
     public FileAttachmentService(
             FileAttachmentMapper attachmentMapper,
@@ -58,7 +69,11 @@ public class FileAttachmentService {
             LeaveRequestMapper leaveMapper,
             LeaveAccessService leaveAccessService,
             GrowthRecordMapper growthMapper,
-            GrowthAccessService growthAccessService) {
+            GrowthAccessService growthAccessService,
+            InteractionMessageMapper interactionMessageMapper,
+            MessageReplyMapper messageReplyMapper,
+            GroupMessageMapper groupMessageMapper,
+            MessageAccessService messageAccessService) {
         this.attachmentMapper = attachmentMapper;
         this.storageService = storageService;
         this.storageProperties = storageProperties;
@@ -71,6 +86,10 @@ public class FileAttachmentService {
         this.leaveAccessService = leaveAccessService;
         this.growthMapper = growthMapper;
         this.growthAccessService = growthAccessService;
+        this.interactionMessageMapper = interactionMessageMapper;
+        this.messageReplyMapper = messageReplyMapper;
+        this.groupMessageMapper = groupMessageMapper;
+        this.messageAccessService = messageAccessService;
     }
 
     @Transactional
@@ -161,6 +180,34 @@ public class FileAttachmentService {
             GrowthRecord record = growthMapper.selectById(attachment.getBizId());
             if (record == null || !growthAccessService.canAccess(record, principal)) {
                 throw new BusinessException(403, "没有权限访问该附件");
+            }
+        } else if ("BOUND".equals(attachment.getStatus())
+                && "MESSAGE".equals(attachment.getBizType())) {
+            InteractionMessage message =
+                    interactionMessageMapper.selectById(attachment.getBizId());
+            if (message == null
+                    || !messageAccessService.canParticipate(message, principal)) {
+                throw new BusinessException(403, "没有权限访问该留言附件");
+            }
+        } else if ("BOUND".equals(attachment.getStatus())
+                && "MESSAGE_REPLY".equals(attachment.getBizType())) {
+            MessageReply reply = messageReplyMapper.selectById(attachment.getBizId());
+            InteractionMessage message = reply == null
+                    ? null
+                    : interactionMessageMapper.selectById(reply.getMessageId());
+            if (message == null
+                    || !messageAccessService.canParticipate(message, principal)) {
+                throw new BusinessException(403, "没有权限访问该回复附件");
+            }
+        } else if ("BOUND".equals(attachment.getStatus())
+                && "GROUP_MESSAGE".equals(attachment.getBizType())) {
+            GroupMessage message =
+                    groupMessageMapper.selectById(attachment.getBizId());
+            if (message == null
+                    || !messageAccessService.canAccessGroupClass(
+                    message.getClassId(),
+                    principal)) {
+                throw new BusinessException(403, "没有权限访问该群聊附件");
             }
         } else {
             throw new BusinessException(403, "没有权限访问该附件");

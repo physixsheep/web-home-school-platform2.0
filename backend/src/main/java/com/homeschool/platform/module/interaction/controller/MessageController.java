@@ -5,7 +5,10 @@ import com.homeschool.platform.common.api.PageResponse;
 import com.homeschool.platform.module.interaction.dto.MessageCreateRequest;
 import com.homeschool.platform.module.interaction.dto.MessageQuery;
 import com.homeschool.platform.module.interaction.dto.MessageReplyRequest;
+import com.homeschool.platform.module.interaction.dto.GroupMessageRequest;
 import com.homeschool.platform.module.interaction.service.MessageService;
+import com.homeschool.platform.module.interaction.vo.GroupChatVO;
+import com.homeschool.platform.module.interaction.vo.GroupConversationVO;
 import com.homeschool.platform.module.interaction.vo.MessageDetailVO;
 import com.homeschool.platform.module.interaction.vo.MessageVO;
 import com.homeschool.platform.module.organization.vo.EntityOptionVO;
@@ -62,6 +65,36 @@ public class MessageController {
             @RequestParam(required = false) Long studentId,
             @AuthenticationPrincipal UserPrincipal principal) {
         return ApiResponse.success(messageService.teacherOptions(studentId, principal));
+    }
+
+    @Operation(summary = "查询当前用户可访问的班级群聊")
+    @GetMapping("/groups")
+    @PreAuthorize("hasAuthority('message:read')")
+    public ApiResponse<List<GroupConversationVO>> groupConversations(
+            @AuthenticationPrincipal UserPrincipal principal) {
+        return ApiResponse.success(messageService.groupConversations(principal));
+    }
+
+    @Operation(summary = "查询班级群聊消息")
+    @GetMapping("/groups/{classId}")
+    @PreAuthorize("hasAuthority('message:read')")
+    public ApiResponse<GroupChatVO> groupChat(
+            @PathVariable Long classId,
+            @RequestParam(defaultValue = "200") int limit,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        return ApiResponse.success(messageService.groupChat(classId, limit, principal));
+    }
+
+    @Operation(summary = "发送班级群聊文字、图片或文件")
+    @PostMapping("/groups/{classId}")
+    @PreAuthorize("hasAuthority('message:reply')")
+    public ApiResponse<Map<String, Long>> createGroupMessage(
+            @PathVariable Long classId,
+            @Valid @RequestBody GroupMessageRequest request,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        return ApiResponse.success(Map.of(
+                "id",
+                messageService.createGroupMessage(classId, request, principal)));
     }
 
     @Operation(summary = "查询留言会话详情")

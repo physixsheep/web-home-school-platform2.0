@@ -113,6 +113,10 @@ function localDateTime(date: Date) {
 }
 
 function openCreate() {
+  if (isParent.value && !selectedStudentId.value) {
+    ElMessage.warning('请先选择要申请请假的孩子')
+    return
+  }
   const now = new Date()
   const start = new Date(now.getTime() + 24 * 60 * 60 * 1000)
   start.setHours(8, 0, 0, 0)
@@ -180,6 +184,7 @@ async function submitLeave() {
   try {
     await leaveApi.create({
       ...form,
+      studentId: isParent.value ? selectedStudentId.value : undefined,
       attachmentIds: proofAttachments.value.map((item) => item.id),
     })
     committed.value = true
@@ -238,7 +243,7 @@ onMounted(async () => {
       <div>
         <h2>{{ isParent ? '请假记录' : '我的请假' }}</h2>
         <p>
-          {{ isParent ? '查看绑定孩子的请假申请和审批结果。' : '提交请假申请并查看班主任审批结果。' }}
+          {{ isParent ? '为绑定孩子提交请假申请，并查看审批结果。' : '提交请假申请并查看班主任审批结果。' }}
         </p>
       </div>
       <div class="heading-actions">
@@ -256,7 +261,13 @@ onMounted(async () => {
             :value="child.id"
           />
         </ElSelect>
-        <ElButton v-if="isStudent" type="primary" @click="openCreate">请假申请</ElButton>
+        <ElButton
+          v-if="isStudent || (isParent && selectedStudentId)"
+          type="primary"
+          @click="openCreate"
+        >
+          请假申请
+        </ElButton>
       </div>
     </header>
 
@@ -315,7 +326,7 @@ onMounted(async () => {
             <template #default="{ row }">
               <ElButton link type="primary" @click="openDetail(row)">详情</ElButton>
               <ElButton
-                v-if="isStudent && row.status === 'PENDING'"
+                v-if="(isStudent || isParent) && row.status === 'PENDING'"
                 link
                 type="danger"
                 @click="cancelLeave(row)"

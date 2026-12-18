@@ -1,4 +1,4 @@
-import { downloadAuthenticated, request } from './http'
+import { authenticatedObjectUrl, downloadAuthenticated, request } from './http'
 import type { FileAttachmentInfo } from '../types/notice'
 
 export const fileApi = {
@@ -25,6 +25,10 @@ export const fileApi = {
       `/files/${attachment.id}/download`,
       attachment.originalName,
     )
+  },
+
+  previewUrl(attachment: FileAttachmentInfo) {
+    return authenticatedObjectUrl(`/files/${attachment.id}/download`)
   },
 }
 

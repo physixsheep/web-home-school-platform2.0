@@ -31,6 +31,8 @@
 | `24_score_enhancements.sql` | 成绩版本、发布状态、修改历史及旧成绩发布兼容迁移 |
 | `25_attendance_schema.sql` | 每日考勤、异常提醒记录、考勤权限与角色菜单 |
 | `26_backup_schema.sql` | 备份记录、表内容清单、备份权限与管理员菜单 |
+| `27_interaction_groups.sql` | 班级群聊表及家长留言附件上传权限 |
+| `28_parent_leave_permissions.sql` | 家长提交和撤销孩子请假申请的权限 |
 | `init_all.sql` | 一次初始化全部表与测试数据 |
 
 本地初始化顺序：
@@ -68,6 +70,8 @@ mysql --default-character-set=utf8mb4 -u root -p home_school_platform -e "source
 mysql --default-character-set=utf8mb4 -u root -p home_school_platform -e "source database/24_score_enhancements.sql"
 mysql --default-character-set=utf8mb4 -u root -p home_school_platform -e "source database/25_attendance_schema.sql"
 mysql --default-character-set=utf8mb4 -u root -p home_school_platform -e "source database/26_backup_schema.sql"
+mysql --default-character-set=utf8mb4 -u root -p home_school_platform -e "source database/27_interaction_groups.sql"
+mysql --default-character-set=utf8mb4 -u root -p home_school_platform -e "source database/28_parent_leave_permissions.sql"
 ```
 
 `19_demo_midterm_scores.sql` 仅用于演示。正式交付前可删除该文件，并移除 `init_all.sql` 中对它的 `SOURCE` 引用。
